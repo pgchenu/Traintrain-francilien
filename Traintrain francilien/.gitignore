@@ -1,0 +1,33 @@
+# Documentation interne
+.claude/
+claude.md
+draft.md
+project.md
+updates.md
+
+# Secrets & API keys
+*.env
+*.env.local
+APIKeys.swift
+Secrets.swift
+
+# Fichiers GTFS volumineux
+Resources/GTFS/*.txt
+Resources/GTFS/*.zip
+
+# Xcode
+.DS_Store
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/
+.swiftpm/
+*.xcarchive
+
+# Build outputs
+build/
+.build/
+
+# IDE
+.idea/
+.vscode/
+*.swiftpm/
