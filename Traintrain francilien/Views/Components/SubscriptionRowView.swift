@@ -2,22 +2,45 @@ import SwiftUI
 
 struct SubscriptionRowView: View {
     let subscription: Subscription
+    let lineStatus: DisruptionSeverity
 
     var body: some View {
         HStack(spacing: 12) {
-            // Badge de la ligne (couleur + nom court)
+            // Badge de la ligne (couleur + nom court) avec indicateur de statut
             if let line = subscription.line {
-                Text(line.shortName)
-                    .font(.headline)
-                    .fontWeight(.bold)
-                    .foregroundStyle(Color(hex: line.textColorHex))
-                    .frame(width: 44, height: 44)
-                    .background(Color(hex: line.colorHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                ZStack(alignment: .topTrailing) {
+                    Text(line.shortName)
+                        .font(.headline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Color(hex: line.textColorHex))
+                        .frame(width: 44, height: 44)
+                        .background(Color(hex: line.colorHex))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    // Point de statut en overlay (sauf si normal)
+                    if lineStatus != .normal {
+                        Circle()
+                            .fill(lineStatus == .interrupted ? Color.red : Color.orange)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                            .offset(x: 3, y: -3)
+                    }
+                }
             } else {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(.gray.opacity(0.3))
-                    .frame(width: 44, height: 44)
+                ZStack(alignment: .topTrailing) {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(.gray.opacity(0.3))
+                        .frame(width: 44, height: 44)
+
+                    // Point de statut en overlay (sauf si normal)
+                    if lineStatus != .normal {
+                        Circle()
+                            .fill(lineStatus == .interrupted ? Color.red : Color.orange)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                            .offset(x: 3, y: -3)
+                    }
+                }
             }
 
             VStack(alignment: .leading, spacing: 2) {

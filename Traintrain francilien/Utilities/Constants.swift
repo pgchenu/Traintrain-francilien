@@ -9,6 +9,9 @@ enum Constants {
     enum Cache {
         static let gtfsMaxAgeHours: Int = 24
         static let realtimeMaxAgeSeconds: Int = 120
+        /// TTL pour les perturbations PRIM (SituationExchange). Données moins volatiles
+        /// que les prochains départs, mais suffisamment dynamiques pour un refresh à la minute.
+        static let disruptionMaxAgeSeconds: Int = 60
     }
 
     enum GTFS {

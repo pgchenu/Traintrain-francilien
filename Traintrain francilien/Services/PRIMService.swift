@@ -57,6 +57,10 @@ public enum PRIMError: LocalizedError {
     }
 }
 
+// URL de base PRIM — définie au niveau fichier (nonisolated) pour éviter
+// les problèmes d'isolation d'acteur avec Constants.API.primBaseURL en Swift 6.
+private let primAPIBaseURL = "https://api-iv.iledefrance-mobilites.fr"
+
 // MARK: - Service principal
 
 /// Client SIRI Lite pour l'API PRIM d'IDF Mobilités.
@@ -154,16 +158,133 @@ public actor PRIMService {
         return departures.sorted { $0.aimedDeparture < $1.aimedDeparture }
     }
 
-    /// Placeholder Phase 3 — récupération des perturbations pour une ligne.
-    public func fetchDisruptions(lineId: String, apiKey: String) async throws -> [String] {
-        // Sera implémenté en Phase 3 (endpoint /lines/{lineId}/disruptions ou SituationExchange)
+    /// Récupère les perturbations actives pour une ligne via l'endpoint SIRI SituationExchange PRIM.
+    ///
+    /// Endpoint : GET /tr/line-reports?LineRef={lineId}
+    /// Header   : apikey: {apiKey}
+    ///
+    /// Deux formats de réponse sont tentés dans l'ordre :
+    ///   1. `SituationExchangeDelivery` (format principal)
+    ///   2. `GeneralMessageDelivery` (fallback pour certaines lignes)
+    ///
+    /// En cas d'échec du parsing (format inconnu, réponse vide), retourne `[]`
+    /// sans lever d'erreur — les perturbations sont non critiques pour l'UX.
+    ///
+    /// - Throws: `PRIMError.unauthorized` (401), `.rateLimited` (429),
+    ///           `.httpError(code)` pour les autres codes non-2xx,
+    ///           `.networkError` en cas d'absence de connectivité.
+    public func fetchDisruptions(lineId: String, apiKey: String) async throws -> [DisruptionDTO] {
+        guard !apiKey.isEmpty else { throw PRIMError.apiKeyMissing }
+
+        let url = try buildURL(path: "/tr/line-reports", queryItems: [
+            URLQueryItem(name: "LineRef", value: lineId)
+        ])
+
+        var request = URLRequest(url: url)
+        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+
+        let data = try await performRequest(request)
+
+        // Tentative 1 : format SituationExchangeDelivery
+        if let envelope = try? decoder.decode(SiriDisruptionEnvelope.self, from: data) {
+            let situations = envelope.siri.serviceDelivery.situationExchangeDelivery?
+                .first?
+                .situations?
+                .ptSituationElement ?? []
+
+            if !situations.isEmpty {
+                return situations.compactMap { mapSituation($0, lineId: lineId) }
+            }
+        }
+
+        // Tentative 2 : format GeneralMessageDelivery (fallback)
+        if let envelope = try? decoder.decode(SiriGeneralMessageEnvelope.self, from: data) {
+            let messages = envelope.siri.serviceDelivery.generalMessageDelivery?
+                .first?
+                .infoMessage ?? []
+
+            if !messages.isEmpty {
+                return messages.compactMap { mapGeneralMessage($0, lineId: lineId) }
+            }
+        }
+
+        // Aucun format reconnu → retour silencieux
         return []
+    }
+
+    // MARK: - Mapping SIRI SituationExchange → DisruptionDTO
+
+    private func mapSituation(_ sit: PtSituationElement, lineId: String) -> DisruptionDTO? {
+        guard let situationId = sit.situationNumber?.value else { return nil }
+
+        let period    = sit.validityPeriod?.first
+        let startDate = period?.startTime ?? Date()
+        let endDate   = period?.endTime
+
+        let title   = sit.summary?.first?.value ?? "Perturbation"
+        let summary = sit.description?.first?.value ?? title
+        let cause   = sit.keywords?.first?.value
+
+        let effect: String?
+        let consequence = sit.consequences?.consequence?.first
+        effect = consequence?.condition
+
+        let severity = resolveSeverity(
+            siriSeverity: sit.severity,
+            condition: consequence?.condition
+        )
+
+        return DisruptionDTO(
+            disruptionId: situationId,
+            lineId: lineId,
+            title: title,
+            summary: summary,
+            cause: cause,
+            effect: effect,
+            severity: severity,
+            startDate: startDate,
+            endDate: endDate
+        )
+    }
+
+    private func mapGeneralMessage(_ msg: InfoMessage, lineId: String) -> DisruptionDTO? {
+        guard let situationId = msg.infoMessageIdentifier?.value else { return nil }
+
+        let text  = msg.content?.message?.first?.messageText?.first?.value ?? "Perturbation"
+        let until = msg.validUntilTime
+
+        return DisruptionDTO(
+            disruptionId: situationId,
+            lineId: lineId,
+            title: text,
+            summary: text,
+            cause: nil,
+            effect: nil,
+            severity: .disrupted, // Pas de sévérité dans GeneralMessage → orange par défaut
+            startDate: Date(),
+            endDate: until
+        )
+    }
+
+    /// Calcule la sévérité en combinant le champ `Severity` SIRI et la `Condition` de la conséquence.
+    ///
+    /// Règles (ordre de priorité décroissant) :
+    ///   - Condition "noService"                 → .interrupted
+    ///   - Severity "serious" ou "verySerious"   → .interrupted
+    ///   - Condition "normalService"             → .normal
+    ///   - Condition "disrupted" ou severity quelconque → .disrupted
+    ///   - Défaut                                → .disrupted (principe de précaution)
+    private func resolveSeverity(siriSeverity: String?, condition: String?) -> DisruptionSeverity {
+        if condition == "noService" { return .interrupted }
+        if let sev = siriSeverity, ["serious", "verySerious"].contains(sev) { return .interrupted }
+        if condition == "normalService" { return .normal }
+        return .disrupted
     }
 
     // MARK: - Helpers privés
 
     private func buildURL(path: String, queryItems: [URLQueryItem]) throws -> URL {
-        var components = URLComponents(string: Constants.API.primBaseURL + path)
+        var components = URLComponents(string: primAPIBaseURL + path)
         components?.queryItems = queryItems
         guard let url = components?.url else {
             throw PRIMError.httpError(0) // URL mal formée — ne devrait pas arriver
@@ -215,6 +336,11 @@ private struct SiriEnvelope: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case siri = "Siri"
+    }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        siri = try container.decode(ServiceWrapper.self, forKey: .siri)
     }
 }
 
@@ -285,5 +411,185 @@ private struct MonitoredCall: Decodable {
         case aimedDepartureTime    = "AimedDepartureTime"
         case expectedDepartureTime = "ExpectedDepartureTime"
         case departureStatus       = "DepartureStatus"
+    }
+}
+
+// MARK: - DTO Phase 3 (perturbations)
+
+/// Données de perturbation brutes issues de PRIM, transférées entre `PRIMService` (actor)
+/// et `DisruptionService` (@MainActor). Immuable et Sendable pour la sécurité des acteurs.
+public struct DisruptionDTO: Sendable {
+    public let disruptionId: String
+    public let lineId: String
+    public let title: String
+    public let summary: String
+    public let cause: String?
+    public let effect: String?
+    public let severity: DisruptionSeverity
+    public let startDate: Date
+    public let endDate: Date?
+}
+
+// MARK: - Modèles Codable SIRI SituationExchange (privés)
+// Structure attendue : Siri.ServiceDelivery.SituationExchangeDelivery[].Situations.PtSituationElement[]
+
+private struct SiriDisruptionEnvelope: Decodable {
+    let siri: DisruptionServiceWrapper
+
+    enum CodingKeys: String, CodingKey {
+        case siri = "Siri"
+    }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        siri = try container.decode(DisruptionServiceWrapper.self, forKey: .siri)
+    }
+}
+
+private struct DisruptionServiceWrapper: Decodable {
+    let serviceDelivery: DisruptionServiceDelivery
+
+    enum CodingKeys: String, CodingKey {
+        case serviceDelivery = "ServiceDelivery"
+    }
+}
+
+private struct DisruptionServiceDelivery: Decodable {
+    let situationExchangeDelivery: [SituationExchangeDelivery]?
+    let generalMessageDelivery: [GeneralMessageDelivery]?
+
+    enum CodingKeys: String, CodingKey {
+        case situationExchangeDelivery = "SituationExchangeDelivery"
+        case generalMessageDelivery    = "GeneralMessageDelivery"
+    }
+}
+
+private struct SituationExchangeDelivery: Decodable {
+    let situations: SituationsWrapper?
+
+    enum CodingKeys: String, CodingKey {
+        case situations = "Situations"
+    }
+}
+
+private struct SituationsWrapper: Decodable {
+    let ptSituationElement: [PtSituationElement]?
+
+    enum CodingKeys: String, CodingKey {
+        case ptSituationElement = "PtSituationElement"
+    }
+}
+
+private struct PtSituationElement: Decodable {
+    let situationNumber: ValueWrapper?
+    let validityPeriod: [ValidityPeriod]?
+    let summary: [ValueWrapper]?
+    let description: [ValueWrapper]?
+    let keywords: [ValueWrapper]?
+    let severity: String?
+    let consequences: ConsequencesWrapper?
+
+    enum CodingKeys: String, CodingKey {
+        case situationNumber = "SituationNumber"
+        case validityPeriod  = "ValidityPeriod"
+        case summary         = "Summary"
+        case description     = "Description"
+        case keywords        = "Keywords"
+        case severity        = "Severity"
+        case consequences    = "Consequences"
+    }
+}
+
+private struct ValidityPeriod: Decodable {
+    let startTime: Date?
+    let endTime: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case startTime = "StartTime"
+        case endTime   = "EndTime"
+    }
+}
+
+private struct ConsequencesWrapper: Decodable {
+    let consequence: [Consequence]?
+
+    enum CodingKeys: String, CodingKey {
+        case consequence = "Consequence"
+    }
+}
+
+private struct Consequence: Decodable {
+    let condition: String?
+
+    enum CodingKeys: String, CodingKey {
+        case condition = "Condition"
+    }
+}
+
+// MARK: - Modèles Codable SIRI GeneralMessage (fallback)
+// Structure : Siri.ServiceDelivery.GeneralMessageDelivery[].InfoMessage[]
+
+private struct SiriGeneralMessageEnvelope: Decodable {
+    let siri: GeneralMessageServiceWrapper
+
+    enum CodingKeys: String, CodingKey {
+        case siri = "Siri"
+    }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        siri = try container.decode(GeneralMessageServiceWrapper.self, forKey: .siri)
+    }
+}
+
+private struct GeneralMessageServiceWrapper: Decodable {
+    let serviceDelivery: GeneralMessageServiceDelivery
+
+    enum CodingKeys: String, CodingKey {
+        case serviceDelivery = "ServiceDelivery"
+    }
+}
+
+private struct GeneralMessageServiceDelivery: Decodable {
+    let generalMessageDelivery: [GeneralMessageDelivery]?
+
+    enum CodingKeys: String, CodingKey {
+        case generalMessageDelivery = "GeneralMessageDelivery"
+    }
+}
+
+private struct GeneralMessageDelivery: Decodable {
+    let infoMessage: [InfoMessage]?
+
+    enum CodingKeys: String, CodingKey {
+        case infoMessage = "InfoMessage"
+    }
+}
+
+private struct InfoMessage: Decodable {
+    let infoMessageIdentifier: ValueWrapper?
+    let validUntilTime: Date?
+    let content: InfoContent?
+
+    enum CodingKeys: String, CodingKey {
+        case infoMessageIdentifier = "InfoMessageIdentifier"
+        case validUntilTime        = "ValidUntilTime"
+        case content               = "Content"
+    }
+}
+
+private struct InfoContent: Decodable {
+    let message: [InfoMessageBlock]?
+
+    enum CodingKeys: String, CodingKey {
+        case message = "Message"
+    }
+}
+
+private struct InfoMessageBlock: Decodable {
+    let messageText: [ValueWrapper]?
+
+    enum CodingKeys: String, CodingKey {
+        case messageText = "MessageText"
     }
 }
