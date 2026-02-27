@@ -186,7 +186,21 @@ struct LineDetailView: View {
                 )
             } else {
                 List(upcoming.prefix(20)) { departure in
-                    DepartureRowView(departure: departure)
+                    NavigationLink {
+                        TrainTrackingView(
+                            subscription: subscription,
+                            tripId: departure.tripId,
+                            headsign: departure.headsign,
+                            initialRealTimeInfo: departure.realTimeInfo.map {
+                                TrainTrackingViewModel.RealTimeInfoSnapshot(
+                                    delayMinutes: $0.delayMinutes,
+                                    status: $0.status.rawValue
+                                )
+                            }
+                        )
+                    } label: {
+                        DepartureRowView(departure: departure)
+                    }
                 }
                 .listStyle(.plain)
             }
