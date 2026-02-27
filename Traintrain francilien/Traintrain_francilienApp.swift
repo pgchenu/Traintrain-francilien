@@ -16,6 +16,7 @@ struct Traintrain_francilienApp: App {
             Trip.self,
             StopTime.self,
             Subscription.self,
+            RouteStop.self,
         ])
         let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
 

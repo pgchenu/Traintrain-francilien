@@ -5,6 +5,7 @@ struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Subscription.displayOrder) private var subscriptions: [Subscription]
     @State private var showAddLine = false
+    @State private var showSettings = false
 
     var body: some View {
         NavigationStack {
@@ -17,6 +18,13 @@ struct HomeView: View {
             }
             .navigationTitle("Traintrain")
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showAddLine = true
@@ -27,6 +35,9 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showAddLine) {
                 AddLineView()
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView()
             }
         }
     }
@@ -47,12 +58,21 @@ struct HomeView: View {
     }
 
     private var subscriptionListView: some View {
-        List(subscriptions) { subscription in
-            NavigationLink {
-                LineDetailView(subscription: subscription)
-            } label: {
-                SubscriptionRowView(subscription: subscription)
+        List {
+            ForEach(subscriptions) { subscription in
+                NavigationLink {
+                    LineDetailView(subscription: subscription)
+                } label: {
+                    SubscriptionRowView(subscription: subscription)
+                }
             }
+            .onDelete(perform: deleteSubscriptions)
+        }
+    }
+
+    private func deleteSubscriptions(at offsets: IndexSet) {
+        for index in offsets {
+            modelContext.delete(subscriptions[index])
         }
     }
 }

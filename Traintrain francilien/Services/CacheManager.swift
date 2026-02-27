@@ -1,15 +1,22 @@
 import Foundation
 
-class CacheManager {
-    // TODO: Phase 2.3 — Implémenter la gestion du cache
-    // Stratégie cache-first : afficher le cache au lancement, fetch en parallèle, remplacer silencieusement
+final class CacheManager {
+    static let shared = CacheManager()
+    private init() {}
 
-    static func getCachedData(for key: String) -> Data? {
-        // Placeholder
-        return nil
+    // Enregistre le timestamp du dernier fetch temps réel pour un stopId
+    func setLastFetch(for stopId: String) {
+        UserDefaults.standard.set(Date(), forKey: "lastFetch_\(stopId)")
     }
 
-    static func setCachedData(_ data: Data, for key: String) {
-        // Placeholder
+    // Retourne le timestamp du dernier fetch (nil si jamais fetchée)
+    func lastFetch(for stopId: String) -> Date? {
+        UserDefaults.standard.object(forKey: "lastFetch_\(stopId)") as? Date
+    }
+
+    // Indique si le cache est frais (< maxAge secondes)
+    func isFresh(for stopId: String, maxAge: TimeInterval = 30) -> Bool {
+        guard let last = lastFetch(for: stopId) else { return false }
+        return Date().timeIntervalSince(last) < maxAge
     }
 }

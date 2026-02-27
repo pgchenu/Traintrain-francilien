@@ -1,20 +1,16 @@
 import SwiftUI
 
-/// Affiche une ligne dans la liste des départs : heure, destination, et statut temps réel.
-/// Le statut "À l'heure" est un placeholder — il sera remplacé par les données SIRI Lite en Phase 2.
+/// Affiche une ligne dans la liste des départs : heure principale, destination, et badge statut temps réel.
+/// Le rendu s'adapte selon la disponibilité des informations SIRI (realTimeInfo).
 struct DepartureRowView: View {
     let departure: LineDetailViewModel.Departure
 
     var body: some View {
         HStack(spacing: 12) {
-            // Heure de départ formatée (HH:MM, avec modulo 24 pour les trains de nuit GTFS)
-            Text(departure.displayDepartureTime)
-                .font(.title3)
-                .fontWeight(.semibold)
-                .monospacedDigit()
-                .frame(width: 60, alignment: .leading)
+            // MARK: Heure principale
+            timeColumn
 
-            // Destination et heure d'arrivée optionnelle (segment gare-à-gare)
+            // MARK: Destination et heure d'arrivée optionnelle
             VStack(alignment: .leading, spacing: 2) {
                 Text(departure.headsign)
                     .font(.body)
@@ -29,40 +25,169 @@ struct DepartureRowView: View {
 
             Spacer()
 
-            // Placeholder statut temps réel — sera enrichi en Phase 2 via SIRI Lite
-            Text("À l'heure")
-                .font(.caption)
-                .foregroundStyle(.green)
+            // MARK: Badge statut temps réel
+            statusBadge
         }
         .padding(.vertical, 4)
+    }
+
+    // MARK: - Colonne heure
+
+    @ViewBuilder
+    private var timeColumn: some View {
+        if let rt = departure.realTimeInfo {
+            switch rt.status {
+            case .cancelled:
+                // Heure GTFS barrée pour les trains supprimés
+                Text(departure.displayDepartureTime)
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .strikethrough(true, color: .secondary)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 60, alignment: .leading)
+
+            case .delayed where rt.delayMinutes != nil:
+                // Heure temps réel en rouge + heure théorique barrée en dessous
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(rt.displayExpectedTime)
+                        .font(.title3)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(.orange)
+
+                    Text(rt.displayAimedTime)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .strikethrough(true, color: .secondary)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(width: 60, alignment: .leading)
+
+            default:
+                // Heure GTFS standard (onTime, early, unknown)
+                Text(departure.displayDepartureTime)
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .frame(width: 60, alignment: .leading)
+            }
+        } else {
+            // Pas de données temps réel — heure GTFS théorique
+            Text(departure.displayDepartureTime)
+                .font(.title3)
+                .fontWeight(.semibold)
+                .monospacedDigit()
+                .frame(width: 60, alignment: .leading)
+        }
+    }
+
+    // MARK: - Badge statut
+
+    @ViewBuilder
+    private var statusBadge: some View {
+        if let rt = departure.realTimeInfo {
+            switch rt.status {
+            case .cancelled:
+                StatusBadge(text: "Supprimé", color: .red)
+
+            case .delayed:
+                if let delay = rt.delayMinutes {
+                    StatusBadge(text: "+\(delay) min", color: .orange)
+                } else {
+                    StatusBadge(text: "Retard", color: .orange)
+                }
+
+            case .onTime:
+                StatusBadge(text: "À l'heure", color: .green)
+
+            case .early:
+                StatusBadge(text: "En avance", color: .blue)
+
+            case .unknown:
+                StatusBadge(text: "–", color: .secondary)
+            }
+        } else {
+            StatusBadge(text: "Théorique", color: .secondary)
+        }
+    }
+}
+
+// MARK: - Badge réutilisable
+
+struct StatusBadge: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2)
+            .fontWeight(.semibold)
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.15))
+            .clipShape(Capsule())
     }
 }
 
 // MARK: - Preview
 
 #Preview {
+    let rtOnTime = LineDetailViewModel.Departure.RealTimeInfo(
+        expectedDeparture: Calendar.current.date(bySettingHour: 7, minute: 42, second: 0, of: Date())!,
+        aimedDeparture: Calendar.current.date(bySettingHour: 7, minute: 42, second: 0, of: Date())!,
+        status: .onTime,
+        delayMinutes: nil
+    )
+    let rtDelayed = LineDetailViewModel.Departure.RealTimeInfo(
+        expectedDeparture: Calendar.current.date(bySettingHour: 7, minute: 55, second: 0, of: Date())!,
+        aimedDeparture: Calendar.current.date(bySettingHour: 7, minute: 48, second: 0, of: Date())!,
+        status: .delayed,
+        delayMinutes: 7
+    )
+    let rtCancelled = LineDetailViewModel.Departure.RealTimeInfo(
+        expectedDeparture: Calendar.current.date(bySettingHour: 8, minute: 10, second: 0, of: Date())!,
+        aimedDeparture: Calendar.current.date(bySettingHour: 8, minute: 10, second: 0, of: Date())!,
+        status: .cancelled,
+        delayMinutes: nil
+    )
+
     List {
+        // Sans temps réel (GTFS pur)
+        DepartureRowView(departure: LineDetailViewModel.Departure(
+            id: "trip-0",
+            tripId: "trip-0",
+            headsign: "Cergy-le-Haut",
+            departureTime: "07:30:00",
+            arrivalTime: nil
+        ))
+        // À l'heure
         DepartureRowView(departure: LineDetailViewModel.Departure(
             id: "trip-1",
             tripId: "trip-1",
             headsign: "Cergy-le-Haut",
             departureTime: "07:42:00",
-            arrivalTime: nil
+            arrivalTime: nil,
+            realTimeInfo: rtOnTime
         ))
+        // En retard
         DepartureRowView(departure: LineDetailViewModel.Departure(
             id: "trip-2",
             tripId: "trip-2",
             headsign: "Boissy-Saint-Léger",
             departureTime: "07:48:00",
-            arrivalTime: "08:15:00"
+            arrivalTime: "08:15:00",
+            realTimeInfo: rtDelayed
         ))
-        // Train de nuit : heure GTFS > 24h
+        // Supprimé
         DepartureRowView(departure: LineDetailViewModel.Departure(
             id: "trip-3",
             tripId: "trip-3",
             headsign: "Marne-la-Vallée",
             departureTime: "25:10:00",
-            arrivalTime: nil
+            arrivalTime: nil,
+            realTimeInfo: rtCancelled
         ))
     }
     .listStyle(.plain)

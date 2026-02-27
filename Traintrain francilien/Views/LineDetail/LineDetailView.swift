@@ -5,6 +5,7 @@ struct LineDetailView: View {
     let subscription: Subscription
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel = LineDetailViewModel()
     @State private var selectedTab = 0  // 0 = prochains départs, 1 = grille complète
 
@@ -22,6 +23,34 @@ struct LineDetailView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             .padding(.vertical, 8)
+
+            // MARK: Indicateur de fraîcheur temps réel (Phase 2.4)
+            if let freshness = viewModel.freshnessDescription {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 8, height: 8)
+                    Text(freshness)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if viewModel.isRealTimeFetching {
+                        ProgressView().scaleEffect(0.7)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 4)
+                .background(.bar)
+            }
+
+            // Avertissement clé API manquante (discret, non bloquant)
+            if let rtError = viewModel.realTimeError {
+                Label(rtError, systemImage: "key.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                    .padding(.vertical, 4)
+            }
 
             Group {
                 if viewModel.isLoading {
@@ -41,8 +70,24 @@ struct LineDetailView: View {
                 toolbarTitle
             }
         }
+        // MARK: Cycle de vie — chargement GTFS + démarrage du refresh temps réel
         .task {
             await viewModel.loadDepartures(for: subscription, modelContext: modelContext)
+            viewModel.startRealTimeRefresh(for: subscription)
+        }
+        .onDisappear {
+            viewModel.stopRealTimeRefresh()
+        }
+        // MARK: Gestion foreground/background (Phase 2.5)
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .active:
+                viewModel.startRealTimeRefresh(for: subscription)
+            case .background:
+                viewModel.stopRealTimeRefresh()
+            default:
+                break
+            }
         }
     }
 
@@ -127,7 +172,13 @@ struct LineDetailView: View {
     private var upcomingDeparturesView: some View {
         let upcoming = viewModel.upcomingDepartures
         return Group {
-            if upcoming.isEmpty {
+            if upcoming.isEmpty && viewModel.departures.isEmpty {
+                ContentUnavailableView(
+                    "Horaires temps réel uniquement",
+                    systemImage: "antenna.radiowaves.left.and.right",
+                    description: Text("Les horaires théoriques ne sont pas chargés. Les prochains trains s'afficheront dès la connexion à l'API PRIM.")
+                )
+            } else if upcoming.isEmpty {
                 ContentUnavailableView(
                     "Plus de trains aujourd'hui",
                     systemImage: "moon.zzz.fill",
@@ -149,9 +200,9 @@ struct LineDetailView: View {
         return Group {
             if all.isEmpty {
                 ContentUnavailableView(
-                    "Aucun horaire",
+                    "Horaires théoriques non chargés",
                     systemImage: "tram.fill",
-                    description: Text("Les données horaires ne sont pas encore chargées.")
+                    description: Text("Les horaires complets seront disponibles ligne par ligne dans une prochaine version.")
                 )
             } else {
                 List(all) { departure in

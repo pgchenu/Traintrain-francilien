@@ -7,14 +7,45 @@ struct AddLineView: View {
     @State private var searchText = ""
     @Query(sort: \Line.shortName) private var allLines: [Line]
 
-    var filteredLines: [Line] {
+    /// Lignes dédupliquées par (shortName, mode) — filtrées par searchText si actif.
+    private var filteredLines: [Line] {
+        let source: [Line]
         if searchText.isEmpty {
-            return allLines
+            source = allLines
+        } else {
+            let q = searchText.lowercased()
+            source = allLines.filter {
+                $0.name.lowercased().contains(q)
+                    || $0.shortName.lowercased().contains(q)
+                    || $0.mode.displayName.lowercased().contains(q)
+            }
         }
-        let q = searchText.lowercased()
-        return allLines.filter {
-            $0.name.lowercased().contains(q) || $0.shortName.lowercased().contains(q)
+        var seen = Set<String>()
+        return source.filter { line in
+            seen.insert("\(line.shortName.lowercased())_\(line.mode.rawValue)").inserted
         }
+    }
+
+    private static let rerShortNames: Set<String> = ["A", "B", "C", "D", "E"]
+
+    /// Lignes groupées par mode, triées par sortOrder, lignes triées par tri naturel (1, 2, 3, 10…).
+    /// .train → .transilien (fusion) ; lignes A–E en .transilien → .rer (correction données legacy).
+    private var linesByMode: [(mode: TransportMode, lines: [Line])] {
+        let grouped = Dictionary(grouping: filteredLines) { line -> TransportMode in
+            switch line.mode {
+            case .train:
+                return .transilien
+            case .transilien where Self.rerShortNames.contains(line.shortName.uppercased()):
+                return .rer
+            default:
+                return line.mode
+            }
+        }
+        return grouped
+            .map { (mode: $0.key, lines: $0.value.sorted {
+                $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending
+            }) }
+            .sorted { $0.mode.sortOrder < $1.mode.sortOrder }
     }
 
     var body: some View {
@@ -28,6 +59,21 @@ struct AddLineView: View {
                     )
                 } else if filteredLines.isEmpty {
                     ContentUnavailableView.search(text: searchText)
+                } else if searchText.isEmpty {
+                    ForEach(linesByMode, id: \.mode.rawValue) { section in
+                        Section(section.mode.displayName) {
+                            ForEach(section.lines) { line in
+                                NavigationLink {
+                                    SelectSegmentView(line: line, onSubscribe: { from, to in
+                                        subscribe(to: line, from: from, to: to)
+                                        dismiss()
+                                    })
+                                } label: {
+                                    LineRowView(line: line)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     ForEach(filteredLines) { line in
                         NavigationLink {

@@ -18,5 +18,8 @@ enum Constants {
         static let tripsFile = "trips.txt"
         static let stopTimesFile = "stop_times.txt"
         static let calendarFile = "calendar.txt"
+
+        // URL de téléchargement du feed GTFS IDFM (mis à jour régulièrement par IDFM)
+        static let downloadURL = "https://eu.ftp.opendatasoft.com/stif/GTFS/IDFM-gtfs.zip"
     }
 }

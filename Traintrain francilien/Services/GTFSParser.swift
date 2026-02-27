@@ -36,9 +36,9 @@ actor GTFSParser {
 
     // MARK: - Point d'entrée principal
 
-    /// Parse tous les fichiers GTFS depuis un dossier et insère les entités dans SwiftData.
-    /// L'ordre est important : routes.txt en premier (Line + Route), puis stops.txt, trips.txt,
-    /// et enfin stop_times.txt (le plus volumineux, lu en streaming par chunks).
+    /// Parse les fichiers GTFS essentiels (routes, stops, trips) depuis un dossier.
+    /// stop_times.txt (1 Go, 10 M lignes) est exclu du parsing initial — les horaires
+    /// seront chargés ligne par ligne à la demande (Phase future).
     ///
     /// - Parameters:
     ///   - directory: URL du dossier contenant les fichiers .txt GTFS
@@ -53,7 +53,7 @@ actor GTFSParser {
             ("routes.txt",    { [weak self] url, ctx in try await self?.parseRoutes(from: url, modelContext: ctx) ?? () }),
             ("stops.txt",     { [weak self] url, ctx in try await self?.parseStops(from: url, modelContext: ctx) ?? () }),
             ("trips.txt",     { [weak self] url, ctx in try await self?.parseTrips(from: url, modelContext: ctx) ?? () }),
-            ("stop_times.txt",{ [weak self] url, ctx in try await self?.parseStopTimes(from: url, modelContext: ctx) ?? () }),
+            ("stop_times.txt",{ [weak self] url, ctx in try await self?.parseRouteStops(from: url, modelContext: ctx) ?? () }),
         ]
 
         for (index, entry) in files.enumerated() {
@@ -77,7 +77,7 @@ actor GTFSParser {
         let existing = try modelContext.fetch(descriptor)
         guard existing.isEmpty else { return }
 
-        var lineSequence = try lines(in: url)
+        let lineSequence = try lines(in: url)
         var headerMap: [String: Int] = [:]
         var isFirstLine = true
         var count = 0
@@ -110,7 +110,13 @@ actor GTFSParser {
             let rawColor    = field("route_color",      fields: fields, headers: headerMap) ?? ""
             let rawTextColor = field("route_text_color", fields: fields, headers: headerMap) ?? ""
 
-            let mode = transportMode(from: routeType)
+            // Dans le GTFS IDFM, RER et Transilien ont tous deux route_type 2.
+            // On distingue les RER (A–E) par leur shortName.
+            var mode = transportMode(from: routeType)
+            if mode == .transilien {
+                let rerShortNames: Set<String> = ["A", "B", "C", "D", "E"]
+                if rerShortNames.contains(shortName.uppercased()) { mode = .rer }
+            }
             let colorHex     = normalizeColor(rawColor,     fallback: defaultColor(for: mode))
             let textColorHex = normalizeColor(rawTextColor, fallback: "#FFFFFF")
 
@@ -157,7 +163,7 @@ actor GTFSParser {
         let existing = try modelContext.fetch(descriptor)
         guard existing.isEmpty else { return }
 
-        var lineSequence = try lines(in: url)
+        let lineSequence = try lines(in: url)
         var headerMap: [String: Int] = [:]
         var isFirstLine = true
         var count = 0
@@ -215,7 +221,7 @@ actor GTFSParser {
         let existing = try modelContext.fetch(descriptor)
         guard existing.isEmpty else { return }
 
-        var lineSequence = try lines(in: url)
+        let lineSequence = try lines(in: url)
         var headerMap: [String: Int] = [:]
         var isFirstLine = true
         var count = 0
@@ -262,6 +268,68 @@ actor GTFSParser {
         try modelContext.save()
     }
 
+    /// Parse stop_times.txt pour extraire uniquement les paires (routeId, stationId) uniques.
+    /// Charge trips et stops en mémoire pour résoudre tripId → routeId et stopId → parentStationId.
+    /// Stocke ~73 000 RouteStop au lieu de 10 M StopTime — permet le filtrage arrêts par ligne.
+    /// Idempotent : skip si des RouteStop existent déjà en base.
+    func parseRouteStops(from url: URL, modelContext: ModelContext) async throws {
+        guard fileExists(at: url) else { throw GTFSError.fileNotFound(url.lastPathComponent) }
+
+        var rsDescriptor = FetchDescriptor<RouteStop>()
+        rsDescriptor.fetchLimit = 1
+        let existing = try modelContext.fetch(rsDescriptor)
+        guard existing.isEmpty else { return }
+
+        // Charger trips en mémoire : tripId → routeId (~464 K entrées, ~30 Mo RAM)
+        let trips = try modelContext.fetch(FetchDescriptor<Trip>())
+        let tripToRoute = Dictionary(trips.map { ($0.tripId, $0.routeId) },
+                                     uniquingKeysWith: { first, _ in first })
+
+        // Charger stops en mémoire : stopId → stationId (parentStationId si dispo, sinon stopId)
+        let stops = try modelContext.fetch(FetchDescriptor<Stop>())
+        let stopToStation = Dictionary(stops.map { ($0.stopId, $0.parentStationId ?? $0.stopId) },
+                                       uniquingKeysWith: { first, _ in first })
+
+        var seenPairs = Set<String>()   // "routeId__stationId" pour la déduplication en mémoire
+        var count = 0
+
+        let lineSequence = try lines(in: url)
+        var headerMap: [String: Int] = [:]
+        var isFirstLine = true
+
+        for try await line in lineSequence {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+
+            if isFirstLine {
+                headerMap = parseHeader(trimmed)
+                isFirstLine = false
+                continue
+            }
+
+            let fields = parseCSVLine(trimmed)
+
+            guard
+                let tripId  = field("trip_id", fields: fields, headers: headerMap),
+                let stopId  = field("stop_id",  fields: fields, headers: headerMap),
+                let routeId = tripToRoute[tripId]
+            else { continue }
+
+            let stationId = stopToStation[stopId] ?? stopId
+            let key = "\(routeId)__\(stationId)"
+            guard seenPairs.insert(key).inserted else { continue }
+
+            modelContext.insert(RouteStop(routeId: routeId, stopId: stationId))
+
+            count += 1
+            if count % batchSize == 0 {
+                try modelContext.save()
+            }
+        }
+
+        try modelContext.save()
+    }
+
     /// Parse stop_times.txt par chunks pour éviter les memory spikes.
     /// Ce fichier peut dépasser plusieurs centaines de Mo (millions de lignes pour l'IDF).
     /// Idempotent : skip si des StopTimes existent déjà en base.
@@ -273,7 +341,7 @@ actor GTFSParser {
         let existing = try modelContext.fetch(descriptor)
         guard existing.isEmpty else { return }
 
-        var lineSequence = try lines(in: url)
+        let lineSequence = try lines(in: url)
         var headerMap: [String: Int] = [:]
         var isFirstLine = true
         var count = 0
@@ -412,7 +480,7 @@ actor GTFSParser {
         switch routeType {
         case 0:  return .tram
         case 1:  return .metro
-        case 2:  return .train   // RER et Transilien tous deux de type 2 en GTFS IDF
+        case 2:  return .transilien   // RER et Transilien tous deux de type 2 en GTFS IDF
         case 3:  return .bus
         case 7:  return .tram    // Funiculaire (rare, assimilé tram)
         default: return .other

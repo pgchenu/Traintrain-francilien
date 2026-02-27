@@ -16,7 +16,7 @@ struct LineRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.name)
                     .font(.body)
-                Text(line.operatorName)
+                Label(line.mode.displayName, systemImage: line.mode.systemImage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

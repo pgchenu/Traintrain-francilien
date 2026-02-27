@@ -14,6 +14,7 @@ final class LineDetailViewModel {
         let headsign: String
         let departureTime: String   // HH:MM:SS au format GTFS
         let arrivalTime: String?    // à la gare d'arrivée si segment défini (TODO Phase 2)
+        var realTimeInfo: RealTimeInfo? = nil
 
         /// Heure de départ en minutes depuis minuit — utilisé pour le tri et le filtrage.
         /// Les heures GTFS peuvent dépasser 23:59 (ex: "25:30:00" pour un train de nuit)
@@ -33,6 +34,27 @@ final class LineDetailViewModel {
             let minutes = parts[1]
             return String(format: "%02d:%02d", hours, minutes)
         }
+
+        /// Informations temps réel SIRI associées à ce départ.
+        struct RealTimeInfo {
+            let expectedDeparture: Date   // heure attendue SIRI
+            let aimedDeparture: Date      // heure théorique SIRI
+            let status: RealTimeDeparture.DepartureStatus
+            let delayMinutes: Int?
+
+            // Temps formaté HH:MM
+            var displayExpectedTime: String {
+                let f = DateFormatter()
+                f.dateFormat = "HH:mm"
+                return f.string(from: expectedDeparture)
+            }
+
+            var displayAimedTime: String {
+                let f = DateFormatter()
+                f.dateFormat = "HH:mm"
+                return f.string(from: aimedDeparture)
+            }
+        }
     }
 
     // MARK: - État public
@@ -40,6 +62,13 @@ final class LineDetailViewModel {
     private(set) var departures: [Departure] = []
     private(set) var isLoading = false
     private(set) var errorMessage: String? = nil
+
+    // MARK: - État temps réel
+
+    private(set) var lastRealTimeFetch: Date? = nil
+    private(set) var isRealTimeFetching = false
+    private(set) var realTimeError: String? = nil
+    private var refreshTask: Task<Void, Never>? = nil
 
     // MARK: - Calcul de l'heure courante
 
@@ -81,6 +110,120 @@ final class LineDetailViewModel {
     var upcomingDepartures: [Departure] {
         let now = currentMinutes
         return departures.filter { $0.departureMinutes >= now }
+    }
+
+    /// Description de la fraîcheur des données temps réel (ex: "Temps réel • à l'instant").
+    var freshnessDescription: String? {
+        guard let last = lastRealTimeFetch else { return nil }
+        let minutes = Int(Date().timeIntervalSince(last) / 60)
+        if minutes == 0 { return "Temps réel • à l'instant" }
+        return "Temps réel • il y a \(minutes) min"
+    }
+
+    // MARK: - Rafraîchissement temps réel
+
+    /// Lance la boucle de rafraîchissement temps réel pour un abonnement.
+    /// Annule et remplace toute boucle existante.
+    func startRealTimeRefresh(for subscription: Subscription) {
+        // Annuler la boucle précédente si elle existe
+        refreshTask?.cancel()
+
+        refreshTask = Task { [weak self] in
+            guard let self else { return }
+
+            while !Task.isCancelled {
+                // Attendre la connectivité réseau avant de fetcher
+                if !NetworkMonitor.shared.isConnected {
+                    try? await Task.sleep(for: .seconds(5))
+                    continue
+                }
+
+                await self.refreshRealTime(for: subscription)
+
+                // Attendre l'intervalle configuré avant le prochain refresh
+                // Task.sleep propage automatiquement CancellationError si la Task est annulée
+                do {
+                    try await Task.sleep(for: .seconds(Constants.API.refreshInterval))
+                } catch {
+                    // CancellationError : on sort de la boucle proprement
+                    break
+                }
+            }
+        }
+    }
+
+    /// Arrête la boucle de rafraîchissement temps réel.
+    func stopRealTimeRefresh() {
+        refreshTask?.cancel()
+        refreshTask = nil
+    }
+
+    // MARK: - Logique temps réel (privée)
+
+    @MainActor
+    private func refreshRealTime(for subscription: Subscription) async {
+        // Récupérer la clé API depuis le Keychain
+        guard let apiKey = await KeychainService.shared.getPRIMApiKey() else {
+            realTimeError = "Clé API manquante. Configure-la dans Paramètres."
+            return
+        }
+
+        // Mode "ligne complète" sans arrêt de départ : pas de fetch temps réel possible
+        guard let fromStopId = subscription.fromStopId else {
+            return
+        }
+
+        isRealTimeFetching = true
+        realTimeError = nil
+
+        do {
+            let rtDepartures = try await PRIMService.shared.fetchNextDepartures(
+                stopId: fromStopId,
+                apiKey: apiKey
+            )
+            mergeRealTime(rtDepartures)
+            lastRealTimeFetch = Date()
+            CacheManager.shared.setLastFetch(for: fromStopId)
+        } catch {
+            realTimeError = error.localizedDescription
+        }
+
+        isRealTimeFetching = false
+    }
+
+    /// Fusionne les données temps réel SIRI dans la liste GTFS existante.
+    /// Appariement par correspondance temporelle avec tolérance ±2 minutes.
+    @MainActor
+    private func mergeRealTime(_ realTimeDepartures: [RealTimeDeparture]) {
+        let calendar = Calendar.current
+
+        // Formatter pour comparer les heures HH:MM
+        let hhmm = DateFormatter()
+        hhmm.dateFormat = "HH:mm"
+
+        var updatedDepartures = departures
+
+        for rtd in realTimeDepartures {
+            // Minutes depuis minuit de l'heure théorique SIRI
+            let aimedComponents = calendar.dateComponents([.hour, .minute], from: rtd.aimedDeparture)
+            let aimedMinutes = (aimedComponents.hour ?? 0) * 60 + (aimedComponents.minute ?? 0)
+
+            // Chercher le Departure GTFS correspondant par correspondance temporelle ±2 min
+            if let index = updatedDepartures.firstIndex(where: { departure in
+                abs(departure.departureMinutes - aimedMinutes) <= 2
+            }) {
+                let effective = rtd.expectedDeparture ?? rtd.aimedDeparture
+                updatedDepartures[index].realTimeInfo = Departure.RealTimeInfo(
+                    expectedDeparture: effective,
+                    aimedDeparture: rtd.aimedDeparture,
+                    status: rtd.status,
+                    delayMinutes: rtd.delayMinutes
+                )
+            }
+        }
+
+        // Réassigner déclenche la reactivité @Observable
+        departures = updatedDepartures
     }
 
     // MARK: - Logique de fetch (privée)

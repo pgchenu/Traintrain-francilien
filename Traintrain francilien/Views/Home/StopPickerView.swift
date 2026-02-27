@@ -7,36 +7,72 @@ struct StopPickerView: View {
     let title: String
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
     @State private var searchText = ""
-    @Query(sort: \Stop.name) private var allStops: [Stop]
+
+    /// Paires (routeId, stationId) pour la ligne sélectionnée — ~30–50 entrées.
+    @Query private var routeStops: [RouteStop]
+
+    /// Stations parentes uniquement (pas de doublons de quais).
+    @Query(
+        filter: #Predicate<Stop> { $0.parentStationId == nil },
+        sort: \Stop.name
+    ) private var parentStations: [Stop]
+
+    init(line: Line, selectedStop: Binding<Stop?>, title: String) {
+        self.line = line
+        self._selectedStop = selectedStop
+        self.title = title
+        let routeId = line.id
+        self._routeStops = Query(filter: #Predicate<RouteStop> { $0.routeId == routeId })
+    }
+
+    private var lineStationIds: Set<String> {
+        Set(routeStops.map { $0.stopId })
+    }
 
     var filteredStops: [Stop] {
+        let ids = lineStationIds
         if searchText.isEmpty {
-            return Array(allStops.prefix(100))
+            return parentStations.filter { ids.contains($0.stopId) }
         }
         let q = searchText.lowercased()
-        return allStops.filter { $0.name.lowercased().contains(q) }
+        return parentStations.filter {
+            ids.contains($0.stopId) && $0.name.lowercased().contains(q)
+        }
     }
 
     var body: some View {
-        List(filteredStops, id: \.stopId) { stop in
-            Button {
-                selectedStop = stop
-                dismiss()
-            } label: {
-                HStack {
-                    Text(stop.name)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    if selectedStop?.stopId == stop.stopId {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(.tint)
+        List {
+            if filteredStops.isEmpty {
+                if searchText.isEmpty {
+                    ContentUnavailableView(
+                        "Aucun arrêt disponible",
+                        systemImage: "tram.fill",
+                        description: Text("Les données de la ligne \(line.shortName) ne sont pas encore chargées.")
+                    )
+                } else {
+                    ContentUnavailableView.search(text: searchText)
+                }
+            } else {
+                ForEach(filteredStops, id: \.stopId) { stop in
+                    Button {
+                        selectedStop = stop
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(stop.name)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if selectedStop?.stopId == stop.stopId {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                            }
+                        }
                     }
                 }
             }
         }
-        .searchable(text: $searchText, prompt: "Rechercher une gare...")
+        .searchable(text: $searchText, prompt: "Rechercher une gare…")
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
