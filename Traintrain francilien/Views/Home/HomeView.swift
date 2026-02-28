@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var showAddLine = false
     @State private var showSettings = false
     @State private var selectedSubscriptionForDisruptions: Subscription?
+    @State private var homeViewModel = HomeViewModel()
 
     var body: some View {
         NavigationStack {
@@ -43,6 +44,14 @@ struct HomeView: View {
             }
             .sheet(item: $selectedSubscriptionForDisruptions) { subscription in
                 DisruptionsView(subscription: subscription)
+            }
+            .task {
+                await homeViewModel.loadNextDepartures(for: subscriptions, modelContext: modelContext)
+            }
+            .onChange(of: subscriptions.count) {
+                Task {
+                    await homeViewModel.loadNextDepartures(for: subscriptions, modelContext: modelContext)
+                }
             }
         }
     }
@@ -150,12 +159,13 @@ struct HomeView: View {
 
         Spacer()
 
+        let departures = homeViewModel.nextDepartures[subscription.id]
         VStack(alignment: .trailing, spacing: 2) {
-            Text("--:--")
+            Text(departures?.0 ?? "--:--")
                 .font(.headline)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
-            Text("--:--")
+                .foregroundStyle(departures != nil ? .primary : .secondary)
+            Text(departures?.1 ?? "--:--")
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)

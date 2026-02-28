@@ -235,7 +235,56 @@ final class LineDetailViewModel {
         modelContext: ModelContext
     ) async throws -> [Departure] {
 
-        // 1. Récupérer tous les Trips associés à la ligne (routeId == lineId en GTFS IDFM).
+        if let fromStopId = fromStopId {
+            // Mode "segment gare-à-gare" : utiliser Navitia v2 pour les horaires théoriques.
+            // Fallback sur SwiftData si pas de clé API ou erreur réseau.
+            if let apiKey = await KeychainService.shared.getPRIMApiKey(), !apiKey.isEmpty {
+                do {
+                    let navDepartures = try await NavitiaService.shared.fetchDepartures(
+                        gtfsStopId: fromStopId,
+                        apiKey: apiKey,
+                        count: 200
+                    )
+                    let navLineId = NavitiaService.shared.navitiaLineId(from: lineId)
+                    let filtered = navDepartures.filter { $0.lineId == navLineId }
+                    if !filtered.isEmpty {
+                        return filtered.map { dep in
+                            Departure(
+                                id: dep.tripId ?? "\(Int(dep.departureDate.timeIntervalSince1970))",
+                                tripId: dep.tripId ?? "",
+                                headsign: dep.direction,
+                                departureTime: gtfsTimeString(from: dep.departureDate),
+                                arrivalTime: nil
+                            )
+                        }
+                    }
+                    // Résultats vides après filtrage par ligne → fallback SwiftData
+                } catch {
+                    // Erreur Navitia → fallback SwiftData
+                    #if DEBUG
+                    print("[LineDetailViewModel] Navitia error, fallback SwiftData: \(error.localizedDescription)")
+                    #endif
+                }
+            }
+        }
+
+        // Fallback SwiftData : mode ligne complète, ou Navitia indisponible.
+        return try await fetchDeparturesFromSwiftData(
+            lineId: lineId,
+            fromStopId: fromStopId,
+            toStopId: toStopId,
+            modelContext: modelContext
+        )
+    }
+
+    /// Fetch depuis SwiftData (StopTimes) — utilisé comme fallback et pour le mode ligne complète.
+    private func fetchDeparturesFromSwiftData(
+        lineId: String,
+        fromStopId: String?,
+        toStopId: String?,
+        modelContext: ModelContext
+    ) async throws -> [Departure] {
+
         let tripDescriptor = FetchDescriptor<Trip>(
             predicate: #Predicate { $0.routeId == lineId }
         )
@@ -244,20 +293,14 @@ final class LineDetailViewModel {
 
         guard !tripIds.isEmpty else { return [] }
 
-        // Index des trips pour un lookup O(1) lors de la construction des Departure.
         let tripMap = Dictionary(trips.map { ($0.tripId, $0) }, uniquingKeysWith: { first, _ in first })
-
         var departures: [Departure] = []
 
         if let fromStopId = fromStopId {
-            // Mode "segment gare-à-gare" : on cherche les StopTimes au stop de départ.
-            // La gare d'arrivée est laissée pour Phase 2 (enrichissement avec l'heure d'arrivée).
             let stDescriptor = FetchDescriptor<StopTime>(
                 predicate: #Predicate { $0.stopId == fromStopId }
             )
             let stopTimes = try modelContext.fetch(stDescriptor)
-
-            // Filtrer pour ne conserver que les StopTimes appartenant à cette ligne.
             let filtered = stopTimes.filter { tripIds.contains($0.tripId) }
 
             departures = filtered.compactMap { st in
@@ -267,12 +310,10 @@ final class LineDetailViewModel {
                     tripId: st.tripId,
                     headsign: trip.headsign,
                     departureTime: st.departureTime,
-                    arrivalTime: nil    // TODO Phase 2 : enrichir avec l'heure au stop destination
+                    arrivalTime: nil
                 )
             }
         } else {
-            // Mode "ligne complète" : on prend le premier StopTime de chaque trip (stop_sequence == 1).
-            // Fetch par batch de 100 tripIds pour éviter une clause IN trop large et les pics mémoire.
             for chunk in tripIds.chunked(into: 100) {
                 let chunkArray = Array(chunk)
                 let stDescriptor = FetchDescriptor<StopTime>(
@@ -294,8 +335,16 @@ final class LineDetailViewModel {
             }
         }
 
-        // Tri croissant par heure de départ (en minutes depuis minuit).
         return departures.sorted { $0.departureMinutes < $1.departureMinutes }
+    }
+
+    /// Convertit une Date en chaîne "HH:MM:SS" compatible avec le format GTFS.
+    private func gtfsTimeString(from date: Date) -> String {
+        let cal = Calendar.current
+        let h = cal.component(.hour,   from: date)
+        let m = cal.component(.minute, from: date)
+        let s = cal.component(.second, from: date)
+        return String(format: "%02d:%02d:%02d", h, m, s)
     }
 }
 

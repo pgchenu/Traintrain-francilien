@@ -66,49 +66,41 @@ final class TrainTrackingViewModel {
         isLoading = true
         errorMessage = nil
 
-        do {
-            let targetTripId = tripId
-            let descriptor = FetchDescriptor<StopTime>(
-                predicate: #Predicate { $0.tripId == targetTripId },
-                sortBy: [SortDescriptor(\.stopSequence, order: .forward)]
-            )
-            let stopTimes = try modelContext.fetch(descriptor)
+        guard let apiKey = await KeychainService.shared.getPRIMApiKey(), !apiKey.isEmpty else {
+            errorMessage = "Clé API manquante. Configure-la dans Paramètres."
+            isLoading = false
+            return
+        }
 
-            guard !stopTimes.isEmpty else {
+        do {
+            let navStops = try await NavitiaService.shared.fetchVehicleJourneyStops(
+                vehicleJourneyId: tripId,
+                apiKey: apiKey
+            )
+
+            guard !navStops.isEmpty else {
                 errorMessage = "Aucun arret trouve pour ce train."
                 isLoading = false
                 return
             }
 
-            var trainStops: [TrainStop] = []
+            stops = navStops.map { st in
+                let depMinutes = Self.parseNavitiaDatetimeToMinutes(st.departureDatetime)
+                let arrMinutes = st.arrivalDatetime.map { Self.parseNavitiaDatetimeToMinutes($0) }
 
-            for st in stopTimes {
-                let stopName = try fetchStopName(stopId: st.stopId, modelContext: modelContext)
-                let arrivalMinutes = Self.parseGTFSTimeToMinutes(st.arrivalTime)
-                let departureMinutes = Self.parseGTFSTimeToMinutes(st.departureTime)
-
-                var stop = TrainStop(
+                return TrainStop(
                     id: st.stopId,
                     stopId: st.stopId,
-                    name: stopName,
+                    name: st.stopName,
                     sequence: st.stopSequence,
-                    theoreticalArrival: Self.formatMinutesToDisplay(arrivalMinutes),
-                    theoreticalDeparture: Self.formatMinutesToDisplay(departureMinutes),
-                    theoreticalDepartureMinutes: departureMinutes,
+                    theoreticalArrival: arrMinutes.map { Self.formatMinutesToDisplay($0) },
+                    theoreticalDeparture: Self.formatMinutesToDisplay(depMinutes),
+                    theoreticalDepartureMinutes: depMinutes,
                     delayMinutes: initialRealTimeInfo?.delayMinutes,
                     status: initialRealTimeInfo?.status
                 )
-
-                // Si pas d'info temps reel, marquer comme "unknown"
-                if initialRealTimeInfo == nil {
-                    stop.status = nil
-                    stop.delayMinutes = nil
-                }
-
-                trainStops.append(stop)
             }
 
-            stops = trainStops
             computePosition()
         } catch {
             errorMessage = "Erreur de chargement : \(error.localizedDescription)"
@@ -187,20 +179,39 @@ final class TrainTrackingViewModel {
 
     // MARK: - Helpers prives
 
-    private func fetchStopName(stopId: String, modelContext: ModelContext) throws -> String {
-        let descriptor = FetchDescriptor<Stop>(
-            predicate: #Predicate { $0.stopId == stopId }
-        )
-        let results = try modelContext.fetch(descriptor)
-        return results.first?.name ?? stopId
-    }
-
     /// Parse un horaire GTFS "HH:MM:SS" en minutes depuis minuit.
     /// Gere les heures > 23 (trains de nuit GTFS) en conservant la valeur brute.
     static func parseGTFSTimeToMinutes(_ timeString: String) -> Int {
         let parts = timeString.split(separator: ":").compactMap { Int($0) }
         guard parts.count >= 2 else { return 0 }
         return parts[0] * 60 + parts[1]
+    }
+
+    /// Parse un temps Navitia en minutes depuis minuit.
+    /// Accepte :
+    ///  - "20260228T121000" (navitia datetime, depuis /departures)
+    ///  - "121000"          (navitia-time HHMMSS, depuis /vehicle_journeys)
+    ///  - "12:10:00"        (navitia-time HH:MM:SS, variante)
+    static func parseNavitiaDatetimeToMinutes(_ datetime: String) -> Int {
+        // Cas 1 : datetime complet avec séparateur "T" — "20260228T121000"
+        if let tRange = datetime.range(of: "T") {
+            let timeStr = String(datetime[tRange.upperBound...])
+            guard timeStr.count >= 4 else { return 0 }
+            let hours = Int(timeStr.prefix(2)) ?? 0
+            let mins  = Int(timeStr.dropFirst(2).prefix(2)) ?? 0
+            return hours * 60 + mins
+        }
+        // Cas 2 : format HH:MM:SS avec colons
+        if datetime.contains(":") {
+            let parts = datetime.split(separator: ":").compactMap { Int($0) }
+            guard parts.count >= 2 else { return 0 }
+            return parts[0] * 60 + parts[1]
+        }
+        // Cas 3 : HHMMSS (6 chiffres bruts)
+        guard datetime.count >= 4 else { return 0 }
+        let hours = Int(datetime.prefix(2)) ?? 0
+        let mins  = Int(datetime.dropFirst(2).prefix(2)) ?? 0
+        return hours * 60 + mins
     }
 
     /// Formate des minutes depuis minuit en "HH:MM" pour l'affichage.

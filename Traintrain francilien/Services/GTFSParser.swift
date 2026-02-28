@@ -36,9 +36,11 @@ actor GTFSParser {
 
     // MARK: - Point d'entrée principal
 
-    /// Parse les fichiers GTFS essentiels (routes, stops, trips) depuis un dossier.
-    /// stop_times.txt (1 Go, 10 M lignes) est exclu du parsing initial — les horaires
-    /// seront chargés ligne par ligne à la demande (Phase future).
+    /// Parse les fichiers GTFS essentiels (routes, stops, trips, stop_times) depuis un dossier.
+    ///
+    /// stop_times.txt est lu une seule fois pour `parseRouteStops` qui construit les paires
+    /// (routeId, stationId) nécessaires au picker de gares. Les horaires sont désormais
+    /// fournis par l'API Navitia v2 (Phase 4.6) — parseStopTimes n'est plus appelé ici.
     ///
     /// - Parameters:
     ///   - directory: URL du dossier contenant les fichiers .txt GTFS
@@ -49,18 +51,19 @@ actor GTFSParser {
         modelContext: ModelContext,
         onProgress: ((String, Double) -> Void)? = nil
     ) async throws {
-        let files: [(name: String, parse: (URL, ModelContext) async throws -> Void)] = [
-            ("routes.txt",    { [weak self] url, ctx in try await self?.parseRoutes(from: url, modelContext: ctx) ?? () }),
-            ("stops.txt",     { [weak self] url, ctx in try await self?.parseStops(from: url, modelContext: ctx) ?? () }),
-            ("trips.txt",     { [weak self] url, ctx in try await self?.parseTrips(from: url, modelContext: ctx) ?? () }),
-            ("stop_times.txt",{ [weak self] url, ctx in try await self?.parseRouteStops(from: url, modelContext: ctx) ?? () }),
+        let steps: [(label: String, file: String, parse: (URL, ModelContext) async throws -> Void)] = [
+            ("routes.txt",    "routes.txt",    { [weak self] url, ctx in try await self?.parseRoutes(from: url, modelContext: ctx) ?? () }),
+            ("stops.txt",     "stops.txt",     { [weak self] url, ctx in try await self?.parseStops(from: url, modelContext: ctx) ?? () }),
+            ("trips.txt",     "trips.txt",     { [weak self] url, ctx in try await self?.parseTrips(from: url, modelContext: ctx) ?? () }),
+            ("stop_times.txt","stop_times.txt",{ [weak self] url, ctx in try await self?.parseRouteStops(from: url, modelContext: ctx) ?? () }),
         ]
 
-        for (index, entry) in files.enumerated() {
-            let fileURL = directory.appendingPathComponent(entry.name)
-            onProgress?(entry.name, Double(index) / Double(files.count))
-            try await entry.parse(fileURL, modelContext)
-            onProgress?(entry.name, Double(index + 1) / Double(files.count))
+        let total = Double(steps.count)
+        for (index, step) in steps.enumerated() {
+            let fileURL = directory.appendingPathComponent(step.file)
+            onProgress?(step.label, Double(index) / total)
+            try await step.parse(fileURL, modelContext)
+            onProgress?(step.label, Double(index + 1) / total)
         }
     }
 

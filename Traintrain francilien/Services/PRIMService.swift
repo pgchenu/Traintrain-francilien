@@ -57,9 +57,12 @@ public enum PRIMError: LocalizedError {
     }
 }
 
-// URL de base PRIM — définie au niveau fichier (nonisolated) pour éviter
+// URLs de base PRIM — définies au niveau fichier (nonisolated) pour éviter
 // les problèmes d'isolation d'acteur avec Constants.API.primBaseURL en Swift 6.
-private let primAPIBaseURL = "https://api-iv.iledefrance-mobilites.fr"
+// - SIRI Lite (stop-monitoring, general-message) : prim.iledefrance-mobilites.fr/marketplace
+// - Temps réel ligne (line-reports) : api-iv.iledefrance-mobilites.fr/tr
+private let primSIRIBaseURL     = "https://prim.iledefrance-mobilites.fr/marketplace"
+private let primLineReportsBase = "https://api-iv.iledefrance-mobilites.fr"
 
 // MARK: - Service principal
 
@@ -119,8 +122,8 @@ public actor PRIMService {
     public func fetchNextDepartures(stopId: String, apiKey: String) async throws -> [RealTimeDeparture] {
         guard !apiKey.isEmpty else { throw PRIMError.apiKeyMissing }
 
-        let url = try buildURL(path: "/stop-monitoring", queryItems: [
-            URLQueryItem(name: "MonitoringRef", value: stopId)
+        let url = try buildURL(base: primSIRIBaseURL, path: "/stop-monitoring", queryItems: [
+            URLQueryItem(name: "MonitoringRef", value: siriMonitoringRef(from: stopId))
         ])
 
         var request = URLRequest(url: url)
@@ -176,8 +179,8 @@ public actor PRIMService {
     public func fetchDisruptions(lineId: String, apiKey: String) async throws -> [DisruptionDTO] {
         guard !apiKey.isEmpty else { throw PRIMError.apiKeyMissing }
 
-        let url = try buildURL(path: "/tr/line-reports", queryItems: [
-            URLQueryItem(name: "LineRef", value: lineId)
+        let url = try buildURL(base: primLineReportsBase, path: "/tr/line-reports", queryItems: [
+            URLQueryItem(name: "LineRef", value: siriLineRef(from: lineId))
         ])
 
         var request = URLRequest(url: url)
@@ -283,11 +286,11 @@ public actor PRIMService {
 
     // MARK: - Helpers privés
 
-    private func buildURL(path: String, queryItems: [URLQueryItem]) throws -> URL {
-        var components = URLComponents(string: primAPIBaseURL + path)
+    private func buildURL(base: String, path: String, queryItems: [URLQueryItem]) throws -> URL {
+        var components = URLComponents(string: base + path)
         components?.queryItems = queryItems
         guard let url = components?.url else {
-            throw PRIMError.httpError(0) // URL mal formée — ne devrait pas arriver
+            throw PRIMError.httpError(0)
         }
         return url
     }
@@ -314,8 +317,78 @@ public actor PRIMService {
         case 429:
             throw PRIMError.rateLimited
         default:
+            #if DEBUG
+            let body = String(data: data, encoding: .utf8) ?? "<non-UTF8>"
+            print("[PRIMService] HTTP \(http.statusCode) — URL: \(request.url?.absoluteString ?? "?")\n[PRIMService] Réponse: \(body)")
+            #endif
             throw PRIMError.httpError(http.statusCode)
         }
+    }
+
+    // MARK: - Conversion d'identifiants GTFS → SIRI PRIM (format strict STIF)
+
+    /// Convertit un stop_id GTFS IDFM en MonitoringRef SIRI PRIM au format STIF strict.
+    ///
+    /// Format cible : `STIF:StopArea:SP:{id}:` pour les gares (recommandé depuis mars 2025).
+    ///
+    /// Formats GTFS IDFM rencontrés :
+    ///   - `monomodalStopPlace:43047`                → `STIF:StopArea:SP:43047:`
+    ///   - `StopPoint:IDFM:SP:474145`                → `STIF:StopPoint:Q:474145:`
+    ///   - `StopPoint:IDFM:monomodalStopPlace:43047` → `STIF:StopArea:SP:43047:`
+    ///
+    /// Si le format est inconnu, le stopId est renvoyé tel quel (fail-safe).
+    nonisolated func siriMonitoringRef(from gtfsStopId: String) -> String {
+        // Cas 1 : "monomodalStopPlace:43047" → "STIF:StopArea:SP:43047:"
+        if gtfsStopId.hasPrefix("monomodalStopPlace:") {
+            let id = gtfsStopId.dropFirst("monomodalStopPlace:".count)
+            return "STIF:StopArea:SP:\(id):"
+        }
+        // Cas 2 : "StopPoint:IDFM:monomodalStopPlace:43047" → "STIF:StopArea:SP:43047:"
+        if gtfsStopId.hasPrefix("StopPoint:IDFM:monomodalStopPlace:") {
+            let id = gtfsStopId.dropFirst("StopPoint:IDFM:monomodalStopPlace:".count)
+            return "STIF:StopArea:SP:\(id):"
+        }
+        // Cas 3 : "StopPoint:IDFM:SP:474145" → "STIF:StopPoint:Q:474145:" (quai spécifique)
+        if gtfsStopId.hasPrefix("StopPoint:IDFM:SP:") {
+            let id = gtfsStopId.dropFirst("StopPoint:IDFM:SP:".count)
+            return "STIF:StopPoint:Q:\(id):"
+        }
+        // Cas 4 : "StopPoint:IDFM:43047" → "STIF:StopArea:SP:43047:"
+        if gtfsStopId.hasPrefix("StopPoint:IDFM:") {
+            let id = gtfsStopId.dropFirst("StopPoint:IDFM:".count)
+            return "STIF:StopArea:SP:\(id):"
+        }
+        // Cas 5 : "IDFM:72881" → "STIF:StopArea:SP:72881:"
+        if gtfsStopId.hasPrefix("IDFM:") {
+            let id = gtfsStopId.dropFirst("IDFM:".count)
+            return "STIF:StopArea:SP:\(id):"
+        }
+        // Format inconnu — retour tel quel, le log debug permettra de diagnostiquer
+        return gtfsStopId
+    }
+
+    /// Convertit un route_id GTFS IDFM en LineRef SIRI PRIM au format STIF strict.
+    ///
+    /// Format cible : `STIF:Line::{code}:` (ex: `STIF:Line::C01742:`).
+    ///
+    /// Formats GTFS IDFM rencontrés :
+    ///   - `IDFM:C01742` → `STIF:Line::C01742:`
+    ///   - `C01742`      → `STIF:Line::C01742:`
+    ///
+    /// Si le format est inconnu, le lineId est renvoyé tel quel.
+    nonisolated func siriLineRef(from gtfsRouteId: String) -> String {
+        // Déjà au format STIF strict
+        if gtfsRouteId.hasPrefix("STIF:Line::") { return gtfsRouteId }
+        // "IDFM:C01742" → "STIF:Line::C01742:"
+        if gtfsRouteId.hasPrefix("IDFM:") {
+            let code = gtfsRouteId.dropFirst("IDFM:".count)
+            return "STIF:Line::\(code):"
+        }
+        // "C01742" (sans préfixe) → "STIF:Line::C01742:"
+        if !gtfsRouteId.contains(":") {
+            return "STIF:Line::\(gtfsRouteId):"
+        }
+        return gtfsRouteId
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {

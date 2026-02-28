@@ -4,12 +4,14 @@ claude.md
 draft.md
 project.md
 updates.md
+apidocs.md
 
 # Secrets & API keys
 *.env
 *.env.local
 APIKeys.swift
 Secrets.swift
+swagger.json
 
 # Fichiers GTFS volumineux
 Resources/GTFS/*.txt
