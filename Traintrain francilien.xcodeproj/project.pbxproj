@@ -8,12 +8,10 @@
 
 /* Begin PBXBuildFile section */
 		0440E8762F519DDA00DE46E8 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 0440E8752F519DDA00DE46E8 /* ZIPFoundation */; };
-		04EC21BA2F50933D009C6774 /* Traintrain francilien/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 04EC21BB2F50933D009C6774 /* Traintrain francilien/Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		04EC21B72F50933D009C6774 /* Traintrain francilien.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Traintrain francilien.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		04EC21BB2F50933D009C6774 /* Traintrain francilien/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Traintrain francilien/Assets.xcassets"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -67,7 +65,6 @@
 			children = (
 				04EC21B92F50933D009C6774 /* Traintrain francilien */,
 				04EC21B82F50933D009C6774 /* Products */,
-				04FEF6A22F53AB34006E8FCB /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -77,14 +74,6 @@
 				04EC21B72F50933D009C6774 /* Traintrain francilien.app */,
 			);
 			name = Products;
-			sourceTree = "<group>";
-		};
-		04FEF6A22F53AB34006E8FCB /* Recovered References */ = {
-			isa = PBXGroup;
-			children = (
-				04EC21BB2F50933D009C6774 /* Traintrain francilien/Assets.xcassets */,
-			);
-			name = "Recovered References";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -121,7 +110,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2620;
-				LastUpgradeCheck = 2620;
+				LastUpgradeCheck = 2630;
 				TargetAttributes = {
 					04EC21B62F50933D009C6774 = {
 						CreatedOnToolsVersion = 26.2;
@@ -155,7 +144,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				04EC21BA2F50933D009C6774 /* Traintrain francilien/Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -231,6 +219,7 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
@@ -288,6 +277,7 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
 			};

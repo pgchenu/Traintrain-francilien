@@ -3,6 +3,7 @@ import SwiftData
 
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(NotificationNavigationState.self) private var notificationState
     @Query(sort: \Subscription.displayOrder) private var subscriptions: [Subscription]
     @Query private var allDisruptions: [Disruption]
     @State private var showAddLine = false
@@ -68,6 +69,12 @@ struct HomeView: View {
                 Task {
                     await homeViewModel.loadNextDepartures(for: subscriptions, modelContext: modelContext)
                 }
+            }
+            // Deep link depuis un tap sur notification → ouvrir DisruptionsView
+            .onChange(of: notificationState.pendingSubscriptionId) { _, id in
+                guard let id else { return }
+                selectedSubscriptionForDisruptions = subscriptions.first { $0.id == id }
+                notificationState.pendingSubscriptionId = nil
             }
         }
     }

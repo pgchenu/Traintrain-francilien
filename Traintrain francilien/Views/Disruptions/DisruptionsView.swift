@@ -20,6 +20,7 @@ struct DisruptionsView: View {
     @Environment(\.modelContext) private var modelContext
 
     @State private var viewModel: DisruptionsViewModel
+    @State private var lineNotificationsEnabled: Bool = true
 
     // MARK: - Init
 
@@ -44,6 +45,19 @@ struct DisruptionsView: View {
             .navigationTitle("Perturbations")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        let newValue = !lineNotificationsEnabled
+                        lineNotificationsEnabled = newValue
+                        NotificationService.shared.setLineEnabled(subscription.lineId, newValue)
+                    } label: {
+                        Image(systemName: lineNotificationsEnabled ? "bell.fill" : "bell.slash")
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(lineNotificationsEnabled ? Color.accentColor : .secondary)
+                    }
+                    .help(lineNotificationsEnabled ? "Désactiver les notifications pour cette ligne" : "Activer les notifications pour cette ligne")
+                }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task {
@@ -61,6 +75,8 @@ struct DisruptionsView: View {
                 }
             }
             .task {
+                // Lire la préférence de notification pour cette ligne
+                lineNotificationsEnabled = NotificationService.shared.isLineEnabled(subscription.lineId)
                 viewModel.loadFromCache(allDisruptions: allDisruptions)
                 await viewModel.refresh(modelContext: modelContext)
                 viewModel.loadFromCache(allDisruptions: allDisruptions)

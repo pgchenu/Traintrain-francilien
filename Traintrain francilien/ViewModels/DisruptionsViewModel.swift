@@ -79,12 +79,13 @@ final class DisruptionsViewModel {
 
     // MARK: - Refresh réseau
 
-    /// Rafraîchit les perturbations depuis PRIM si la clé API est disponible.
+    /// Rafraîchit les perturbations depuis PRIM et déclenche les notifications si nécessaire.
     ///
     /// Flow :
-    ///   1. Lire la clé API depuis Keychain
-    ///   2. Appeler DisruptionService.refresh (qui fetch + persiste)
-    ///   3. Propager l'éventuelle erreur dans `errorMessage`
+    ///   1. Lire la clé API depuis Secrets
+    ///   2. Appeler DisruptionService.refresh (fetch PRIM + persistance SwiftData)
+    ///   3. Lire les perturbations fraîches depuis SwiftData
+    ///   4. Appeler NotificationService.checkAndNotify pour les nouvelles perturbations
     func refresh(modelContext: ModelContext) async {
         isLoading = true
         errorMessage = nil
@@ -103,5 +104,17 @@ final class DisruptionsViewModel {
         )
 
         errorMessage = DisruptionService.shared.lastError
+
+        // Vérifier les nouvelles perturbations et notifier si besoin
+        let lineId = subscription.lineId
+        let freshDisruptions = (try? modelContext.fetch(
+            FetchDescriptor<Disruption>(
+                predicate: #Predicate { $0.lineId == lineId }
+            )
+        )) ?? []
+        await NotificationService.shared.checkAndNotify(
+            disruptions: freshDisruptions,
+            subscription: subscription
+        )
     }
 }
