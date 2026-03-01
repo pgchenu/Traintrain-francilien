@@ -83,7 +83,7 @@ public actor NavitiaService {
     private let cacheTTL: TimeInterval = 86_400 // 24h
 
     /// Configure le service avec un DepartureCacheStore pour le cache persistant.
-    public func configure(with cacheStore: DepartureCacheStore) {
+    func configure(with cacheStore: DepartureCacheStore) {
         self.persistentCache = cacheStore
     }
 
