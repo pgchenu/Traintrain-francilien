@@ -228,114 +228,55 @@ final class LineDetailViewModel {
 
     // MARK: - Logique de fetch (privée)
 
+    /// Récupère les départs depuis l'API Navitia pour un arrêt et une ligne donnés.
+    /// Les horaires théoriques sont mis en cache de façon persistante.
+    /// Si la clé API n'est pas disponible ou Navitia échoue, lève une erreur explicite.
     private func fetchDepartures(
         lineId: String,
         fromStopId: String?,
         toStopId: String?,
         modelContext: ModelContext
     ) async throws -> [Departure] {
-
-        if let fromStopId = fromStopId {
-            // Mode "segment gare-à-gare" : utiliser Navitia v2 pour les horaires théoriques.
-            // Fallback sur SwiftData si pas de clé API ou erreur réseau.
-            if let apiKey = await KeychainService.shared.getPRIMApiKey(), !apiKey.isEmpty {
-                do {
-                    let navDepartures = try await NavitiaService.shared.fetchDepartures(
-                        gtfsStopId: fromStopId,
-                        apiKey: apiKey,
-                        count: 200
-                    )
-                    let navLineId = NavitiaService.shared.navitiaLineId(from: lineId)
-                    let filtered = navDepartures.filter { $0.lineId == navLineId }
-                    if !filtered.isEmpty {
-                        return filtered.map { dep in
-                            Departure(
-                                id: dep.tripId ?? "\(Int(dep.departureDate.timeIntervalSince1970))",
-                                tripId: dep.tripId ?? "",
-                                headsign: dep.direction,
-                                departureTime: gtfsTimeString(from: dep.departureDate),
-                                arrivalTime: nil
-                            )
-                        }
-                    }
-                    // Résultats vides après filtrage par ligne → fallback SwiftData
-                } catch {
-                    // Erreur Navitia → fallback SwiftData
-                    #if DEBUG
-                    print("[LineDetailViewModel] Navitia error, fallback SwiftData: \(error.localizedDescription)")
-                    #endif
-                }
-            }
+        guard let fromStopId = fromStopId else {
+            throw NSError(domain: "LineDetailViewModel", code: -1, userInfo: [NSLocalizedDescriptionKey: "Arrêt de départ requis"])
         }
 
-        // Fallback SwiftData : mode ligne complète, ou Navitia indisponible.
-        return try await fetchDeparturesFromSwiftData(
-            lineId: lineId,
-            fromStopId: fromStopId,
-            toStopId: toStopId,
-            modelContext: modelContext
+        guard let apiKey = await KeychainService.shared.getPRIMApiKey(), !apiKey.isEmpty else {
+            throw NSError(domain: "LineDetailViewModel", code: -1, userInfo: [NSLocalizedDescriptionKey: "Clé API PRIM manquante. Configure-la dans Paramètres."])
+        }
+
+        let navDepartures = try await NavitiaService.shared.fetchDepartures(
+            gtfsStopId: fromStopId,
+            apiKey: apiKey,
+            count: 200
         )
+
+        let navLineId = NavitiaService.shared.navitiaLineId(from: lineId)
+        let lineFiltered = navDepartures.filter { $0.lineId == navLineId }
+
+        return lineFiltered.map { dep in
+            Departure(
+                id: dep.tripId ?? "\(Int(dep.departureDate.timeIntervalSince1970))",
+                tripId: dep.tripId ?? "",
+                headsign: dep.direction,
+                departureTime: gtfsTimeString(from: dep.departureDate),
+                arrivalTime: nil
+            )
+        }
     }
 
-    /// Fetch depuis SwiftData (StopTimes) — utilisé comme fallback et pour le mode ligne complète.
-    private func fetchDeparturesFromSwiftData(
-        lineId: String,
-        fromStopId: String?,
-        toStopId: String?,
-        modelContext: ModelContext
-    ) async throws -> [Departure] {
-
-        let tripDescriptor = FetchDescriptor<Trip>(
-            predicate: #Predicate { $0.routeId == lineId }
-        )
-        let trips = try modelContext.fetch(tripDescriptor)
-        let tripIds = Set(trips.map { $0.tripId })
-
-        guard !tripIds.isEmpty else { return [] }
-
-        let tripMap = Dictionary(trips.map { ($0.tripId, $0) }, uniquingKeysWith: { first, _ in first })
-        var departures: [Departure] = []
-
-        if let fromStopId = fromStopId {
-            let stDescriptor = FetchDescriptor<StopTime>(
-                predicate: #Predicate { $0.stopId == fromStopId }
-            )
-            let stopTimes = try modelContext.fetch(stDescriptor)
-            let filtered = stopTimes.filter { tripIds.contains($0.tripId) }
-
-            departures = filtered.compactMap { st in
-                guard let trip = tripMap[st.tripId] else { return nil }
-                return Departure(
-                    id: st.tripId,
-                    tripId: st.tripId,
-                    headsign: trip.headsign,
-                    departureTime: st.departureTime,
-                    arrivalTime: nil
-                )
-            }
-        } else {
-            for chunk in tripIds.chunked(into: 100) {
-                let chunkArray = Array(chunk)
-                let stDescriptor = FetchDescriptor<StopTime>(
-                    predicate: #Predicate { chunkArray.contains($0.tripId) && $0.stopSequence == 1 }
-                )
-                let stopTimes = try modelContext.fetch(stDescriptor)
-
-                let batchDepartures = stopTimes.compactMap { st -> Departure? in
-                    guard let trip = tripMap[st.tripId] else { return nil }
-                    return Departure(
-                        id: st.tripId,
-                        tripId: st.tripId,
-                        headsign: trip.headsign,
-                        departureTime: st.departureTime,
-                        arrivalTime: nil
-                    )
-                }
-                departures.append(contentsOf: batchDepartures)
-            }
+    /// Normalise un nom de gare pour comparaison entre GTFS et Navitia.
+    /// - Minuscules, suppression des diacritiques, tirets → espaces, suppression des parenthèses.
+    private func normalizeStationName(_ s: String) -> String {
+        var result = s.lowercased()
+        result = result.folding(options: .diacriticInsensitive, locale: .current)
+        result = result.replacingOccurrences(of: "-", with: " ")
+        if let regex = try? NSRegularExpression(pattern: "\\([^)]*\\)") {
+            let range = NSRange(result.startIndex..., in: result)
+            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "")
         }
-
-        return departures.sorted { $0.departureMinutes < $1.departureMinutes }
+        result = result.components(separatedBy: .whitespaces).filter { !$0.isEmpty }.joined(separator: " ")
+        return result
     }
 
     /// Convertit une Date en chaîne "HH:MM:SS" compatible avec le format GTFS.

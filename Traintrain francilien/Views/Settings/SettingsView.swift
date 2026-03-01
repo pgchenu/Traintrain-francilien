@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
-    @State private var gtfs = GTFSDownloadService.shared
+    @State private var catalog = NavitiaCatalogService.shared
     @State private var apiKey: String = ""
     @State private var hasStoredKey: Bool = false
     @State private var alertMessage: String = ""
@@ -24,27 +24,39 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("Données horaires") {
+                Section("Catalogue Navitia") {
                     // Affiche la date du dernier import si disponible
-                    if let lastDate = gtfs.lastImportDate {
-                        LabeledContent("Dernier import", value: lastDate.formatted(date: .abbreviated, time: .shortened))
+                    if let lastDate = catalog.lastImportDate {
+                        LabeledContent("Dernière sync", value: lastDate.formatted(date: .abbreviated, time: .shortened))
+                    } else {
+                        LabeledContent("Dernière sync", value: "Jamais")
                     }
 
                     // Indicateur de statut courant
-                    Label(gtfs.status.label, systemImage: statusIcon)
-                        .foregroundStyle(statusColor)
+                    Label(catalog.isImporting ? "Synchronisation..." : "À jour", systemImage: catalogIcon)
+                        .foregroundStyle(catalogColor)
 
-                    // Contrôles selon l'état actif ou non
-                    if gtfs.status.isActive {
+                    // Contrôles selon l'état
+                    if catalog.isImporting {
                         ProgressView()
                             .progressViewStyle(.linear)
-                        Button("Annuler", role: .destructive) {
-                            gtfs.cancel()
-                        }
                     } else {
-                        Button(gtfs.lastImportDate == nil ? "Charger les données horaires" : "Mettre à jour les données") {
-                            gtfs.startImport(modelContext: modelContext)
+                        Button("Forcer la mise à jour") {
+                            if let apiKey = KeychainService.shared.getPRIMApiKey() {
+                                Task {
+                                    await catalog.importCatalog(apiKey: apiKey)
+                                }
+                            } else {
+                                alertMessage = "Clé API PRIM requise."
+                                showAlert = true
+                            }
                         }
+                    }
+
+                    if let error = catalog.importError {
+                        Text("Erreur : \(error)")
+                            .font(.caption)
+                            .foregroundStyle(.red)
                     }
                 }
 
@@ -63,23 +75,16 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Icônes et couleurs de statut GTFS
+    // MARK: - Icônes et couleurs de statut Catalogue
 
-    private var statusIcon: String {
-        switch gtfs.status {
-        case .idle:    return "clock.badge.questionmark"
-        case .done:    return "checkmark.circle.fill"
-        case .failed:  return "exclamationmark.triangle.fill"
-        default:       return "arrow.down.circle"
-        }
+    private var catalogIcon: String {
+        catalog.isImporting ? "arrow.down.circle" : (catalog.lastImportDate != nil ? "checkmark.circle.fill" : "clock.badge.questionmark")
     }
 
-    private var statusColor: Color {
-        switch gtfs.status {
-        case .done:    return .green
-        case .failed:  return .red
-        default:       return .secondary
-        }
+    private var catalogColor: Color {
+        if catalog.isImporting { return .secondary }
+        if catalog.lastImportDate != nil { return .green }
+        return .secondary
     }
 
     private func loadStoredKey() {

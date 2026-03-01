@@ -212,6 +212,10 @@ public actor PRIMService {
         }
 
         // Aucun format reconnu → retour silencieux
+        #if DEBUG
+        let preview = String(data: data.prefix(500), encoding: .utf8) ?? "<non-UTF8>"
+        print("[PRIMService] fetchDisruptions: aucun format reconnu pour lineId=\(lineId). Début réponse:\n\(preview)")
+        #endif
         return []
     }
 
@@ -338,6 +342,11 @@ public actor PRIMService {
     ///
     /// Si le format est inconnu, le stopId est renvoyé tel quel (fail-safe).
     nonisolated func siriMonitoringRef(from gtfsStopId: String) -> String {
+        // Cas 0 : "stop_area:IDFM:43047" (format Navitia) → "STIF:StopArea:SP:43047:"
+        if gtfsStopId.hasPrefix("stop_area:IDFM:") {
+            let id = gtfsStopId.dropFirst("stop_area:IDFM:".count)
+            return "STIF:StopArea:SP:\(id):"
+        }
         // Cas 1 : "monomodalStopPlace:43047" → "STIF:StopArea:SP:43047:"
         if gtfsStopId.hasPrefix("monomodalStopPlace:") {
             let id = gtfsStopId.dropFirst("monomodalStopPlace:".count)

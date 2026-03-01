@@ -3,7 +3,8 @@ import Foundation
 // MARK: - Domain type
 
 /// Un départ théorique issu de l'API Navitia v2 PRIM.
-public struct NavitiaDeparture: Sendable {
+/// Codable pour la sérialisation en cache persistant.
+public struct NavitiaDeparture: Sendable, Codable {
     public let lineId: String        // "line:IDFM:C01742" (Navitia format)
     public let direction: String     // destination affichée (ex: "Chartres")
     public let departureDate: Date   // heure de départ locale Paris
@@ -24,18 +25,27 @@ public struct NavitiaStopTime: Sendable {
 
 public enum NavitiaError: LocalizedError {
     case apiKeyMissing
+    case vehicleJourneyIdMissing
     case networkError(Error)
     case httpError(Int)
+    case rateLimited          // 429
+    case unauthorized         // 401
     case decodingFailed(Error)
 
     public var errorDescription: String? {
         switch self {
         case .apiKeyMissing:
             return "Clé API PRIM manquante."
+        case .vehicleJourneyIdMissing:
+            return "Identifiant du train non disponible pour ce départ."
         case .networkError(let e):
             return "Erreur réseau : \(e.localizedDescription)"
         case .httpError(let code):
             return "Erreur HTTP \(code)."
+        case .rateLimited:
+            return "Limite de débit atteinte (HTTP 429). Réessayez dans quelques secondes."
+        case .unauthorized:
+            return "Clé API invalide ou non autorisée (HTTP 401)."
         case .decodingFailed(let e):
             return "Impossible de décoder la réponse Navitia : \(e.localizedDescription)"
         }
@@ -51,10 +61,11 @@ private let navitiaBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace/
 /// Client Navitia v2 pour l'API PRIM d'IDF Mobilités.
 ///
 /// Fournit les horaires théoriques complets (grille journalière) sans télécharger
-/// le zip GTFS. Compatible avec le quota 20 000 req/jour.
+/// le zip GTFS. Compatible avec le quota 90 000 req/mois.
 ///
-/// **Cache** : résultats conservés en mémoire 24h, clé = stopAreaId + date du jour.
-/// Le cache est partagé entre LineDetailViewModel et HomeViewModel via l'instance `.shared`.
+/// **Cache** : résultats conservés en mémoire et dans SwiftData (persistant).
+/// Clé = stopAreaId + date du jour. Le cache est partagé entre LineDetailViewModel
+/// et HomeViewModel via l'instance `.shared`.
 public actor NavitiaService {
 
     public static let shared = NavitiaService()
@@ -67,8 +78,14 @@ public actor NavitiaService {
     }()
 
     /// Cache mémoire : clé = "stopAreaId_YYYYMMDD", valeur = résultats + timestamp.
-    private var cache: [String: (departures: [NavitiaDeparture], fetchedAt: Date)] = [:]
+    private var memoryCache: [String: (departures: [NavitiaDeparture], fetchedAt: Date)] = [:]
+    private var persistentCache: DepartureCacheStore?
     private let cacheTTL: TimeInterval = 86_400 // 24h
+
+    /// Configure le service avec un DepartureCacheStore pour le cache persistant.
+    public func configure(with cacheStore: DepartureCacheStore) {
+        self.persistentCache = cacheStore
+    }
 
     // MARK: - API publique
 
@@ -91,13 +108,20 @@ public actor NavitiaService {
         let now = Date()
         let cacheKey = "\(stopAreaId)_\(calendarDay(from: now))"
 
-        // Cache hit
-        if let cached = cache[cacheKey],
+        // Cache mémoire hit
+        if let cached = memoryCache[cacheKey],
            now.timeIntervalSince(cached.fetchedAt) < cacheTTL {
             return cached.departures
         }
 
-        // Construire l'URL — le stop_area_id contient ":" qui doit être encodé dans le path
+        // Cache persistant hit (non-expiré)
+        if let persistentCache,
+           let cached = try await persistentCache.fetch(key: cacheKey) {
+            memoryCache[cacheKey] = (cached, now)
+            return cached
+        }
+
+        // Réseau : fetch + store
         let encodedId = stopAreaId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? stopAreaId
         let path = "/stop_areas/\(encodedId)/departures"
         let url = try buildURL(path: path, queryItems: [
@@ -128,7 +152,12 @@ public actor NavitiaService {
             )
         }
 
-        cache[cacheKey] = (departures, now)
+        // Stocker dans les deux caches
+        memoryCache[cacheKey] = (departures, now)
+        if let persistentCache {
+            try await persistentCache.store(key: cacheKey, departures: departures, date: now)
+        }
+
         return departures
     }
 
@@ -139,6 +168,7 @@ public actor NavitiaService {
         apiKey: String
     ) async throws -> [NavitiaStopTime] {
         guard !apiKey.isEmpty else { throw NavitiaError.apiKeyMissing }
+        guard !vehicleJourneyId.isEmpty else { throw NavitiaError.vehicleJourneyIdMissing }
 
         let encodedId = vehicleJourneyId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? vehicleJourneyId
         let path = "/vehicle_journeys/\(encodedId)"
@@ -173,7 +203,7 @@ public actor NavitiaService {
     public func invalidateCache(for gtfsStopId: String) {
         let stopAreaId = navitiaStopAreaId(from: gtfsStopId)
         let key = "\(stopAreaId)_\(calendarDay(from: Date()))"
-        cache.removeValue(forKey: key)
+        memoryCache.removeValue(forKey: key)
     }
 
     // MARK: - Conversion d'identifiants GTFS → Navitia
@@ -184,16 +214,33 @@ public actor NavitiaService {
     /// - `stop_area:IDFM:43047`      → inchangé (déjà au bon format)
     nonisolated public func navitiaStopAreaId(from gtfsStopId: String) -> String {
         if gtfsStopId.hasPrefix("stop_area:IDFM:") { return gtfsStopId }
+        // "monomodalStopPlace:43047" → "stop_area:IDFM:43047"
         if gtfsStopId.hasPrefix("monomodalStopPlace:") {
             let id = gtfsStopId.dropFirst("monomodalStopPlace:".count)
+            return "stop_area:IDFM:\(id)"
+        }
+        // "StopPoint:IDFM:monomodalStopPlace:43047" → "stop_area:IDFM:43047"
+        if gtfsStopId.hasPrefix("StopPoint:IDFM:monomodalStopPlace:") {
+            let id = gtfsStopId.dropFirst("StopPoint:IDFM:monomodalStopPlace:".count)
+            return "stop_area:IDFM:\(id)"
+        }
+        // "StopPoint:IDFM:SP:474145" → "stop_area:IDFM:474145" (quai → zone parente)
+        if gtfsStopId.hasPrefix("StopPoint:IDFM:SP:") {
+            let id = gtfsStopId.dropFirst("StopPoint:IDFM:SP:".count)
+            return "stop_area:IDFM:\(id)"
+        }
+        // "StopPoint:IDFM:72881" → "stop_area:IDFM:72881"
+        if gtfsStopId.hasPrefix("StopPoint:IDFM:") {
+            let id = gtfsStopId.dropFirst("StopPoint:IDFM:".count)
             return "stop_area:IDFM:\(id)"
         }
         // "IDFM:72881" → "stop_area:IDFM:72881"
         if gtfsStopId.hasPrefix("IDFM:") {
             return "stop_area:\(gtfsStopId)"
         }
-        // Format quai "StopPoint:IDFM:SP:474145" → on prend l'ID numérique
-        // mais on retourne le stop_area parent — ce cas devrait être rare.
+        #if DEBUG
+        print("[NavitiaService] navitiaStopAreaId: format inconnu '\(gtfsStopId)' — retourné tel quel")
+        #endif
         return gtfsStopId
     }
 
@@ -240,6 +287,10 @@ public actor NavitiaService {
         switch http.statusCode {
         case 200...299:
             return data
+        case 401:
+            throw NavitiaError.unauthorized
+        case 429:
+            throw NavitiaError.rateLimited
         default:
             #if DEBUG
             let body = String(data: data, encoding: .utf8) ?? "<non-UTF8>"

@@ -4,7 +4,7 @@ import Observation
 
 /// ViewModel de l'écran d'accueil.
 /// Fournit les deux prochains départs par abonnement via Navitia v2 (cache-first).
-/// Fallback sur les StopTimes SwiftData si Navitia est indisponible.
+/// Les horaires sont persistants en cache SwiftData, disponibles hors-ligne.
 @Observable
 @MainActor
 final class HomeViewModel {
@@ -17,8 +17,7 @@ final class HomeViewModel {
 
     // MARK: - Chargement
 
-    /// Charge les deux prochains départs pour chaque abonnement.
-    /// Tente Navitia v2 en premier, puis fallback SwiftData.
+    /// Charge les deux prochains départs pour chaque abonnement via Navitia.
     /// Appeler à chaque apparition de HomeView ou changement des abonnements.
     func loadNextDepartures(
         for subscriptions: [Subscription],
@@ -35,8 +34,7 @@ final class HomeViewModel {
                     guard let self else { return nil }
                     return await self.departurePair(
                         for: subscription,
-                        apiKey: apiKey,
-                        modelContext: modelContext
+                        apiKey: apiKey
                     )
                 }
             }
@@ -55,27 +53,17 @@ final class HomeViewModel {
 
     private func departurePair(
         for subscription: Subscription,
-        apiKey: String,
-        modelContext: ModelContext
+        apiKey: String
     ) async -> (UUID, String, String)? {
         guard let fromStopId = subscription.fromStopId else { return nil }
 
-        // Tentative Navitia v2
-        if !apiKey.isEmpty {
-            if let pair = await fetchFromNavitia(
-                subscription: subscription,
-                fromStopId: fromStopId,
-                apiKey: apiKey
-            ) {
-                return (subscription.id, pair.0, pair.1)
-            }
-        }
+        // Navitia v2 (cache-first, offline-capable)
+        guard !apiKey.isEmpty else { return nil }
 
-        // Fallback SwiftData (StopTimes)
-        if let pair = try? fetchFromSwiftData(
+        if let pair = await fetchFromNavitia(
             subscription: subscription,
             fromStopId: fromStopId,
-            modelContext: modelContext
+            apiKey: apiKey
         ) {
             return (subscription.id, pair.0, pair.1)
         }
@@ -106,38 +94,6 @@ final class HomeViewModel {
         } catch {
             // Silencieux — on passe au fallback
         }
-        return nil
-    }
-
-    private func fetchFromSwiftData(
-        subscription: Subscription,
-        fromStopId: String,
-        modelContext: ModelContext
-    ) throws -> (String, String)? {
-        let lineId = subscription.lineId
-        let nowMinutes = currentMinutes()
-
-        let tripDescriptor = FetchDescriptor<Trip>(
-            predicate: #Predicate { $0.routeId == lineId }
-        )
-        let trips = try modelContext.fetch(tripDescriptor)
-        guard !trips.isEmpty else { return nil }
-        let tripIds = Set(trips.map { $0.tripId })
-
-        let stDescriptor = FetchDescriptor<StopTime>(
-            predicate: #Predicate { $0.stopId == fromStopId },
-            sortBy: [SortDescriptor(\.departureTime)]
-        )
-        let stopTimes = try modelContext.fetch(stDescriptor)
-
-        let upcoming = stopTimes
-            .filter { tripIds.contains($0.tripId) }
-            .filter { departureMinutes(from: $0.departureTime) >= nowMinutes }
-            .prefix(2)
-
-        let formatted = upcoming.map { formatGTFSTime($0.departureTime) }
-        if formatted.count >= 2 { return (formatted[0], formatted[1]) }
-        if formatted.count == 1 { return (formatted[0], "--:--") }
         return nil
     }
 

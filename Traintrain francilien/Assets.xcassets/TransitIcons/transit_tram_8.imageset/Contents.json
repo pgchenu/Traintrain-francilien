@@ -1,0 +1,15 @@
+{
+  "images" : [
+    {
+      "filename" : "Paris_transit_icons_-_Tram_8.svg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "properties" : {
+    "preserves-vector-representation" : true
+  }
+}

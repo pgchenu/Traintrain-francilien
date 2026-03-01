@@ -1,0 +1,15 @@
+{
+  "images" : [
+    {
+      "filename" : "Paris transit icons - Train K.svg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "properties" : {
+    "preserves-vector-representation" : true
+  }
+}

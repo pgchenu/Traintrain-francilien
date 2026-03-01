@@ -19,7 +19,7 @@ struct HomeView: View {
                     subscriptionListView
                 }
             }
-            .navigationTitle("Traintrain")
+            .navigationTitle("Traintrain francilien")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
@@ -46,6 +46,10 @@ struct HomeView: View {
                 DisruptionsView(subscription: subscription)
             }
             .task {
+                // Import catalogue Navitia au lancement si nécessaire
+                if let apiKey = await KeychainService.shared.getPRIMApiKey() {
+                    await NavitiaCatalogService.shared.importCatalogIfNeeded(apiKey: apiKey)
+                }
                 await homeViewModel.loadNextDepartures(for: subscriptions, modelContext: modelContext)
             }
             .onChange(of: subscriptions.count) {
@@ -74,7 +78,7 @@ struct HomeView: View {
     private var subscriptionListView: some View {
         List {
             ForEach(subscriptions) { subscription in
-                HStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
                     // Badge tappable → DisruptionsView
                     Button {
                         selectedSubscriptionForDisruptions = subscription
@@ -96,7 +100,7 @@ struct HomeView: View {
         }
     }
 
-    /// Badge coloré avec indicateur de statut
+    /// Badge avec picto officiel IDFM + indicateur de statut
     @ViewBuilder
     private func badgeView(for subscription: Subscription) -> some View {
         let lineStatus = DisruptionService.shared.lineStatus(
@@ -104,71 +108,56 @@ struct HomeView: View {
             disruptions: allDisruptions
         )
 
-        if let line = subscription.line {
-            ZStack(alignment: .topTrailing) {
-                Text(line.shortName)
-                    .font(.headline)
-                    .fontWeight(.bold)
-                    .foregroundStyle(Color(hex: line.textColorHex))
-                    .frame(width: 44, height: 44)
-                    .background(Color(hex: line.colorHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                if lineStatus != .normal {
-                    Circle()
-                        .fill(lineStatus == .interrupted ? Color.red : Color.orange)
-                        .frame(width: 8, height: 8)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                        .offset(x: 3, y: -3)
-                }
-            }
-        } else {
-            ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topTrailing) {
+            if let line = subscription.line {
+                LinePictoView(line: line, size: 44)
+            } else {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(.gray.opacity(0.3))
                     .frame(width: 44, height: 44)
+            }
 
-                if lineStatus != .normal {
-                    Circle()
-                        .fill(lineStatus == .interrupted ? Color.red : Color.orange)
-                        .frame(width: 8, height: 8)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                        .offset(x: 3, y: -3)
-                }
+            if lineStatus != .normal {
+                Circle()
+                    .fill(lineStatus == .interrupted ? Color.red : Color.orange)
+                    .frame(width: 8, height: 8)
+                    .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                    .offset(x: 3, y: -3)
             }
         }
     }
 
     /// Informations de la row (nom, segment, horaires) — sans le badge
-    @ViewBuilder
     private func rowInfoView(for subscription: Subscription) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(subscription.line?.name ?? "Ligne inconnue")
-                .font(.headline)
+        HStack(alignment: .center, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(subscription.line?.name ?? "Ligne inconnue")
+                    .font(.headline)
 
-            if let from = subscription.fromStopName, let to = subscription.toStopName {
-                Text("\(from) → \(to)")
+                if let from = subscription.fromStopName, let to = subscription.toStopName {
+                    Text("\(from) → \(to)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Toute la ligne")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            let departures = homeViewModel.nextDepartures[subscription.id]
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(departures?.0 ?? "--:--")
+                    .font(.headline)
+                    .monospacedDigit()
+                    .foregroundStyle(departures != nil ? .primary : .secondary)
+                Text(departures?.1 ?? "--:--")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Toute la ligne")
-                    .font(.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-        }
-
-        Spacer()
-
-        let departures = homeViewModel.nextDepartures[subscription.id]
-        VStack(alignment: .trailing, spacing: 2) {
-            Text(departures?.0 ?? "--:--")
-                .font(.headline)
-                .monospacedDigit()
-                .foregroundStyle(departures != nil ? .primary : .secondary)
-            Text(departures?.1 ?? "--:--")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
         }
     }
 
