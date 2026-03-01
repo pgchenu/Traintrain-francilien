@@ -13,6 +13,14 @@ final class TrainTrackingViewModel {
         let status: String  // rawValue de DepartureStatus ("onTime", "delayed", etc.)
     }
 
+    /// Statut global du train derive des stops ou du snapshot initial.
+    enum GlobalTrainStatus {
+        case onTime
+        case delayed(Int)  // minutes
+        case cancelled
+        case unknown
+    }
+
     /// Un arret du train sur le trajet, avec ses horaires theoriques et son etat.
     struct TrainStop: Identifiable {
         let id: String              // stopId
@@ -43,7 +51,32 @@ final class TrainTrackingViewModel {
     /// Index de l'arret de depart du segment courant
     private(set) var currentSegmentIndex: Int = 0
 
-    private var timer: Timer? = nil
+    /// Date du dernier rafraichissement reussi
+    private(set) var lastRefreshedAt: Date? = nil
+
+    /// Indique si un rafraichissement est en cours
+    private(set) var isRefreshing = false
+
+    private var storedApiKey: String? = nil
+    private var trackingTask: Task<Void, Never>? = nil
+
+    // MARK: - Computed
+
+    /// Statut global du train derive des arrets charges ou du snapshot initial.
+    var globalStatus: GlobalTrainStatus {
+        if !stops.isEmpty {
+            if stops.contains(where: { $0.status == "cancelled" }) { return .cancelled }
+            let maxDelay = stops.compactMap { $0.delayMinutes }.filter { $0 > 0 }.max() ?? 0
+            if maxDelay > 0 { return .delayed(maxDelay) }
+            if stops.contains(where: { $0.status != nil }) { return .onTime }
+        }
+        if let info = initialRealTimeInfo {
+            if info.status == "cancelled" { return .cancelled }
+            if info.status == "delayed", let d = info.delayMinutes, d > 0 { return .delayed(d) }
+            if info.status == "onTime" { return .onTime }
+        }
+        return .unknown
+    }
 
     // MARK: - Init
 
@@ -67,7 +100,15 @@ final class TrainTrackingViewModel {
         errorMessage = nil
 
         guard let apiKey = await KeychainService.shared.getPRIMApiKey(), !apiKey.isEmpty else {
-            errorMessage = "Clé API manquante. Configure-la dans Paramètres."
+            errorMessage = "Cle API manquante. Configure-la dans Parametres."
+            isLoading = false
+            return
+        }
+
+        storedApiKey = apiKey
+
+        guard !tripId.isEmpty else {
+            errorMessage = "Identifiant du train non disponible pour ce depart."
             isLoading = false
             return
         }
@@ -102,6 +143,7 @@ final class TrainTrackingViewModel {
             }
 
             computePosition()
+            lastRefreshedAt = Date()
         } catch {
             errorMessage = "Erreur de chargement : \(error.localizedDescription)"
         }
@@ -112,16 +154,72 @@ final class TrainTrackingViewModel {
     // MARK: - Tracking
 
     func startTracking() {
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            self?.computePosition()
+        trackingTask?.cancel()
+        trackingTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self else { break }
+                await self.doRefresh()
+            }
         }
-        RunLoop.main.add(timer!, forMode: .common)
+        // Premier tick immediat apres chargement
+        computePosition()
+        lastRefreshedAt = Date()
     }
 
     func stopTracking() {
-        timer?.invalidate()
-        timer = nil
+        trackingTask?.cancel()
+        trackingTask = nil
+    }
+
+    // MARK: - Refresh
+
+    /// Rafraichissement public (pull-to-refresh).
+    @MainActor
+    func refresh() async {
+        await doRefresh()
+    }
+
+    /// Rafraichissement periodique interne.
+    @MainActor
+    private func doRefresh() async {
+        guard let apiKey = storedApiKey, !stops.isEmpty else {
+            computePosition()
+            lastRefreshedAt = Date()
+            return
+        }
+
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        do {
+            let navStops = try await NavitiaService.shared.fetchVehicleJourneyStops(
+                vehicleJourneyId: tripId,
+                apiKey: apiKey
+            )
+            if !navStops.isEmpty {
+                stops = navStops.map { st in
+                    let depMinutes = Self.parseNavitiaDatetimeToMinutes(st.departureDatetime)
+                    let arrMinutes = st.arrivalDatetime.map { Self.parseNavitiaDatetimeToMinutes($0) }
+                    return TrainStop(
+                        id: st.stopId,
+                        stopId: st.stopId,
+                        name: st.stopName,
+                        sequence: st.stopSequence,
+                        theoreticalArrival: arrMinutes.map { Self.formatMinutesToDisplay($0) },
+                        theoreticalDeparture: Self.formatMinutesToDisplay(depMinutes),
+                        theoreticalDepartureMinutes: depMinutes,
+                        delayMinutes: initialRealTimeInfo?.delayMinutes,
+                        status: initialRealTimeInfo?.status
+                    )
+                }
+            }
+        } catch {
+            // Echec silencieux : on garde les stops existants
+        }
+
+        computePosition()
+        lastRefreshedAt = Date()
     }
 
     // MARK: - Calcul de position
@@ -193,7 +291,7 @@ final class TrainTrackingViewModel {
     ///  - "121000"          (navitia-time HHMMSS, depuis /vehicle_journeys)
     ///  - "12:10:00"        (navitia-time HH:MM:SS, variante)
     static func parseNavitiaDatetimeToMinutes(_ datetime: String) -> Int {
-        // Cas 1 : datetime complet avec séparateur "T" — "20260228T121000"
+        // Cas 1 : datetime complet avec separateur "T" — "20260228T121000"
         if let tRange = datetime.range(of: "T") {
             let timeStr = String(datetime[tRange.upperBound...])
             guard timeStr.count >= 4 else { return 0 }

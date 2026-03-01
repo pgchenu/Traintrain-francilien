@@ -118,14 +118,8 @@ struct LineDetailView: View {
     private var lineHeaderView: some View {
         HStack(spacing: 16) {
             if let line = line {
-                // Badge coloré avec le nom court de la ligne (ex: "A", "1", "RER B")
-                Text(line.shortName)
-                    .font(.title2)
-                    .fontWeight(.bold)
-                    .foregroundStyle(Color(hex: line.textColorHex))
-                    .frame(width: 56, height: 56)
-                    .background(Color(hex: line.colorHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                // Picto officiel IDFM (ou badge colore en fallback)
+                LinePictoView(line: line, size: 56)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(line.name)
@@ -186,20 +180,24 @@ struct LineDetailView: View {
                 )
             } else {
                 List(upcoming.prefix(20)) { departure in
-                    NavigationLink {
-                        TrainTrackingView(
-                            subscription: subscription,
-                            tripId: departure.tripId,
-                            headsign: departure.headsign,
-                            initialRealTimeInfo: departure.realTimeInfo.map {
-                                TrainTrackingViewModel.RealTimeInfoSnapshot(
-                                    delayMinutes: $0.delayMinutes,
-                                    status: $0.status.rawValue
-                                )
-                            }
-                        )
-                    } label: {
+                    if departure.tripId.isEmpty {
                         DepartureRowView(departure: departure)
+                    } else {
+                        NavigationLink {
+                            TrainTrackingView(
+                                subscription: subscription,
+                                tripId: departure.tripId,
+                                headsign: departure.headsign,
+                                initialRealTimeInfo: departure.realTimeInfo.map {
+                                    TrainTrackingViewModel.RealTimeInfoSnapshot(
+                                        delayMinutes: $0.delayMinutes,
+                                        status: $0.status.rawValue
+                                    )
+                                }
+                            )
+                        } label: {
+                            DepartureRowView(departure: departure)
+                        }
                     }
                 }
                 .listStyle(.plain)
@@ -251,5 +249,5 @@ struct LineDetailView: View {
     NavigationStack {
         LineDetailView(subscription: subscription)
     }
-    .modelContainer(for: [Line.self, Subscription.self, Trip.self, StopTime.self], inMemory: true)
+    .modelContainer(for: [Line.self, Subscription.self], inMemory: true)
 }

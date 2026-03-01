@@ -26,6 +26,7 @@ struct TrainTrackingView: View {
     let initialRealTimeInfo: TrainTrackingViewModel.RealTimeInfoSnapshot?
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel: TrainTrackingViewModel
 
     // Hauteurs mesurees pour positionner le train
@@ -51,61 +52,115 @@ struct TrainTrackingView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                if viewModel.isLoading {
-                    loadingView
-                } else if let error = viewModel.errorMessage {
-                    errorView(error)
-                } else if viewModel.stops.isEmpty {
-                    emptyView
-                } else {
-                    stopsListView
+        VStack(spacing: 0) {
+            stickyHeaderView
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if viewModel.isLoading {
+                        loadingView
+                    } else if let error = viewModel.errorMessage {
+                        errorView(error)
+                    } else if viewModel.stops.isEmpty {
+                        emptyView
+                    } else {
+                        freshnessView
+                        stopsListView
+                        if viewModel.trainPosition >= 1.0 {
+                            arrivedBanner
+                        }
+                    }
                 }
-            }
-            .onChange(of: viewModel.currentSegmentIndex) { _, newIndex in
-                guard newIndex < viewModel.stops.count else { return }
-                withAnimation(.easeInOut(duration: 0.5)) {
-                    proxy.scrollTo(viewModel.stops[newIndex].id, anchor: .center)
+                .refreshable { await viewModel.refresh() }
+                .onChange(of: viewModel.currentSegmentIndex) { _, newIndex in
+                    let nextIndex = min(newIndex + 1, viewModel.stops.count - 1)
+                    guard nextIndex < viewModel.stops.count else { return }
+                    withAnimation(.easeInOut(duration: 0.5)) {
+                        proxy.scrollTo(viewModel.stops[nextIndex].id, anchor: .center)
+                    }
+                }
+                .task {
+                    await viewModel.loadStops(modelContext: modelContext)
+                    viewModel.startTracking()
+                    // Auto-scroll initial vers le prochain arret
+                    let nextIndex = min(viewModel.currentSegmentIndex + 1, viewModel.stops.count - 1)
+                    if nextIndex < viewModel.stops.count {
+                        withAnimation(.easeInOut(duration: 0.5)) {
+                            proxy.scrollTo(viewModel.stops[nextIndex].id, anchor: .center)
+                        }
+                    }
                 }
             }
         }
         .navigationTitle("Suivi du train")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                headerView
-            }
-        }
-        .task {
-            await viewModel.loadStops(modelContext: modelContext)
-            viewModel.startTracking()
-        }
         .onDisappear {
             viewModel.stopTracking()
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .active:
+                viewModel.startTracking()
+            case .background, .inactive:
+                viewModel.stopTracking()
+            @unknown default:
+                break
+            }
+        }
     }
 
-    // MARK: - En-tete
+    // MARK: - En-tete sticky
 
-    private var headerView: some View {
-        HStack(spacing: 8) {
+    private var stickyHeaderView: some View {
+        HStack(spacing: 12) {
             lineBadge
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(headsign)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.headline)
                     .lineLimit(1)
-                HStack(spacing: 4) {
-                    Text("Mission \(String(tripId.suffix(6)))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if let info = initialRealTimeInfo,
-                       info.status == "delayed",
-                       let delay = info.delayMinutes, delay > 0 {
-                        delayBadge(delay)
-                    }
-                }
+                Text("Mission \(String(tripId.suffix(6)))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
+            Spacer()
+            statusBadge
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var statusBadge: some View {
+        switch viewModel.globalStatus {
+        case .onTime:
+            return AnyView(
+                Text("A l'heure")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.green, in: Capsule())
+            )
+        case .delayed(let minutes):
+            return AnyView(
+                Text("+\(minutes) min")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.orange, in: Capsule())
+            )
+        case .cancelled:
+            return AnyView(
+                Text("Supprime")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.red, in: Capsule())
+            )
+        case .unknown:
+            return AnyView(EmptyView())
         }
     }
 
@@ -119,13 +174,42 @@ struct TrainTrackingView: View {
             .background(lineColor, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func delayBadge(_ minutes: Int) -> some View {
-        Text("+\(minutes) min")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(.orange, in: Capsule())
+    // MARK: - Indicateur de fraicheur
+
+    private var freshnessView: some View {
+        HStack(spacing: 6) {
+            if viewModel.isRefreshing {
+                ProgressView().scaleEffect(0.7)
+                Text("Actualisation...")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let refreshedAt = viewModel.lastRefreshedAt {
+                Image(systemName: "clock")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text("Mis a jour \(refreshedAt, style: .relative)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    // MARK: - Banniere train arrive
+
+    private var arrivedBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            Text("Train arrive a destination")
+                .font(.subheadline.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(.green.opacity(0.12))
+        .overlay(Rectangle().frame(height: 1).foregroundStyle(.green.opacity(0.3)), alignment: .top)
     }
 
     // MARK: - Etats vide / chargement / erreur
@@ -203,50 +287,40 @@ struct TrainTrackingView: View {
     // MARK: - Ligne d'un arret
 
     private func stopRow(stop: TrainTrackingViewModel.TrainStop, index: Int, lineColor: Color) -> some View {
-        let isPassed = index < viewModel.currentSegmentIndex
-        let isCurrent = index == viewModel.currentSegmentIndex
+        let isPassed = index <= viewModel.currentSegmentIndex
+        let isCurrent = index == viewModel.currentSegmentIndex + 1
+        let isFirst = index == 0
         let isLast = index == viewModel.stops.count - 1
 
+        // Hauteur du cercle selon l'etat
+        let circleSize: CGFloat = isCurrent ? 16 : 14
+
         return HStack(alignment: .top, spacing: 0) {
-            // Colonne gauche : ligne verticale + cercle
-            ZStack(alignment: .top) {
-                // Ligne verticale
-                VStack(spacing: 0) {
-                    // Ligne au-dessus du cercle
-                    if index > 0 {
-                        Rectangle()
-                            .fill(isPassed || isCurrent ? lineColor : Color.gray.opacity(0.3))
-                            .frame(width: 3)
-                            .frame(height: 20)
-                    } else {
-                        Spacer().frame(height: 20)
-                    }
-
-                    // Espace pour le cercle
-                    Spacer().frame(height: 16)
-
-                    // Ligne en dessous du cercle
-                    if !isLast {
-                        Rectangle()
-                            .fill(isPassed ? lineColor : Color.gray.opacity(0.3))
-                            .frame(width: 3)
-                            .frame(minHeight: 30)
-                            .frame(maxHeight: .infinity)
-                    }
-                }
+            // Colonne gauche : timeline (ligne + cercle)
+            // On utilise un overlay pour centrer le cercle sur la premiere ligne de texte
+            VStack(spacing: 0) {
+                // Segment superieur : du haut de la row au centre du cercle
+                Rectangle()
+                    .fill(isFirst ? .clear : (isPassed || isCurrent ? lineColor : Color(.separator)))
+                    .frame(width: 3)
+                    .frame(height: 28) // padding top (12) + demi-hauteur texte (~16/2 = 8) + ajustement (8)
 
                 // Cercle de la gare
-                VStack {
-                    Spacer().frame(height: 16)
-                    stopCircle(isPassed: isPassed, isCurrent: isCurrent, lineColor: lineColor)
-                    Spacer()
-                }
-            }
-            .frame(width: 50)
+                stopCircle(isPassed: isPassed, isCurrent: isCurrent, lineColor: lineColor)
+                    .frame(width: circleSize, height: circleSize)
 
-            // Colonne centrale : nom de la gare
-            VStack(alignment: .leading, spacing: 2) {
-                Spacer().frame(height: 16)
+                // Segment inferieur : du cercle au bas de la row
+                Rectangle()
+                    .fill(isLast ? .clear : (isPassed ? lineColor : Color(.separator)))
+                    .frame(width: 3)
+                    .frame(maxHeight: .infinity)
+                    .frame(minHeight: 20)
+            }
+            .frame(width: 44)
+            .padding(.leading, 8)
+
+            // Colonne centrale : nom de la gare + indicateurs
+            VStack(alignment: .leading, spacing: 3) {
                 Text(stop.name)
                     .font(isCurrent ? .headline : .body)
                     .foregroundStyle(isPassed ? .secondary : .primary)
@@ -258,14 +332,32 @@ struct TrainTrackingView: View {
                         .foregroundStyle(lineColor)
                 }
 
-                Spacer().frame(height: 16)
+                if let fromId = subscription.fromStopId,
+                   Self.normalizedStopSuffix(stop.stopId) == Self.normalizedStopSuffix(fromId) {
+                    subscriptionPill(text: "Votre montee", color: .blue)
+                }
+                if let toId = subscription.toStopId,
+                   Self.normalizedStopSuffix(stop.stopId) == Self.normalizedStopSuffix(toId) {
+                    subscriptionPill(text: "Votre descente", color: .green)
+                }
+
+                if isLast {
+                    Label("Terminus", systemImage: "flag.checkered")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 8)
+            .padding(.leading, 10)
+            .padding(.vertical, 12)
 
             // Colonne droite : horaires + badge delai
             VStack(alignment: .trailing, spacing: 2) {
-                Spacer().frame(height: 16)
+                if let arrival = stop.theoreticalArrival, arrival != stop.theoreticalDeparture {
+                    Text("arr. \(arrival)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
 
                 Text(stop.theoreticalDeparture)
                     .font(.subheadline.monospacedDigit())
@@ -284,13 +376,12 @@ struct TrainTrackingView: View {
                         .padding(.vertical, 1)
                         .background(.orange, in: Capsule())
                 }
-
-                Spacer().frame(height: 16)
             }
-            .frame(width: 70)
-            .padding(.trailing, 12)
+            .frame(width: 80)
+            .padding(.vertical, 12)
+            .padding(.trailing, 16)
         }
-        .frame(minHeight: 64)
+        .frame(minHeight: 56)
         .background(
             GeometryReader { geometry in
                 Color.clear.preference(
@@ -299,6 +390,37 @@ struct TrainTrackingView: View {
                 )
             }
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel({
+            var parts: [String] = [stop.name]
+            if isCurrent { parts.append("Prochain arret") }
+            parts.append("Depart a \(stop.theoreticalDeparture)")
+            if let delay = stop.delayMinutes, delay > 0 {
+                parts.append("Retard de \(delay) minutes")
+            }
+            if isPassed { parts.append("Arret passe") }
+            return parts.joined(separator: ", ")
+        }())
+        .accessibilityAddTraits(isCurrent ? .isSelected : AccessibilityTraits())
+    }
+
+    // MARK: - Helpers
+
+    private static func normalizedStopSuffix(_ stopId: String) -> String {
+        if let lastColon = stopId.lastIndex(of: ":") {
+            return String(stopId[stopId.index(after: lastColon)...])
+        }
+        return stopId
+    }
+
+    private func subscriptionPill(text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12), in: Capsule())
+            .overlay(Capsule().stroke(color.opacity(0.3), lineWidth: 0.5))
     }
 
     // MARK: - Cercle de gare
@@ -308,7 +430,7 @@ struct TrainTrackingView: View {
             if isPassed {
                 // Gare passee : cercle plein gris
                 Circle()
-                    .fill(Color.gray.opacity(0.5))
+                    .fill(Color(.tertiaryLabel))
                     .frame(width: 14, height: 14)
             } else if isCurrent {
                 // Gare courante : cercle plein couleur de ligne + pulsation
@@ -324,7 +446,7 @@ struct TrainTrackingView: View {
             } else {
                 // Gare a venir : cercle vide
                 Circle()
-                    .stroke(Color.gray.opacity(0.5), lineWidth: 2)
+                    .stroke(Color(.separator), lineWidth: 2)
                     .frame(width: 14, height: 14)
             }
         }
@@ -344,7 +466,7 @@ struct TrainTrackingView: View {
         .padding(.vertical, 4)
         .background(lineColor, in: Capsule())
         .shadow(color: lineColor.opacity(0.4), radius: 4, y: 2)
-        .offset(x: 4, y: yOffset)
+        .offset(x: 6, y: yOffset)
         .animation(.easeInOut(duration: 0.8), value: viewModel.trainPosition)
     }
 
@@ -352,29 +474,29 @@ struct TrainTrackingView: View {
     private func computeTrainYOffset() -> CGFloat {
         guard totalListHeight > 0, !viewModel.stops.isEmpty else { return 0 }
 
-        // Calculer la position Y du premier et du dernier cercle (centre)
-        // Chaque row commence a son offset cumule + 16pt (spacer avant cercle) + 7pt (rayon)
         let stops = viewModel.stops
         var cumulativeHeights: [CGFloat] = []
         var cumul: CGFloat = 0
 
         for stop in stops {
-            let rowHeight = stopRowHeights[stop.id] ?? 64
+            let rowHeight = stopRowHeights[stop.id] ?? 56
             cumulativeHeights.append(cumul)
             cumul += rowHeight
         }
 
         guard cumulativeHeights.count >= 2 else { return 0 }
 
-        // Centre du cercle de chaque gare : debut de la row + 16 (spacer) + 8 (rayon) + padding top 16
-        let circleOffset: CGFloat = 16 + 16 + 8  // padding top + spacer + rayon
+        // Centre du cercle dans chaque row :
+        // segment superieur = 28pt, puis demi-cercle = ~7pt
+        // Donc centre du cercle = debut de la row + 28 + 7 = 35pt
+        let circleOffset: CGFloat = 28 + 7
         let firstCircleY = cumulativeHeights[0] + circleOffset
         let lastCircleY = cumulativeHeights[cumulativeHeights.count - 1] + circleOffset
 
         let trackLength = lastCircleY - firstCircleY
         let trainY = firstCircleY + trackLength * viewModel.trainPosition
 
-        // Decaler pour centrer la capsule sur le point
+        // Decaler pour centrer la capsule (hauteur ~24pt) sur le point
         return trainY - 12
     }
 
@@ -488,44 +610,38 @@ private struct TrainTrackingPreviewContent: View {
     private func previewStopRow(stop: TrainTrackingViewModel.TrainStop) -> some View {
         let isPassed = stop.sequence <= 2
         let isCurrent = stop.sequence == 3
+        let isFirst = stop.sequence == 1
+        let isLast = stop.sequence == 7
         let lineColor = Color(hex: "7B4F9D")
+        let circleSize: CGFloat = isCurrent ? 16 : 14
 
         return HStack(alignment: .top, spacing: 0) {
-            ZStack(alignment: .top) {
-                VStack(spacing: 0) {
-                    if stop.sequence > 1 {
-                        Rectangle()
-                            .fill(isPassed || isCurrent ? lineColor : Color.gray.opacity(0.3))
-                            .frame(width: 3, height: 20)
-                    } else {
-                        Spacer().frame(height: 20)
-                    }
-                    Spacer().frame(height: 16)
-                    if stop.sequence < 7 {
-                        Rectangle()
-                            .fill(isPassed ? lineColor : Color.gray.opacity(0.3))
-                            .frame(width: 3)
-                            .frame(minHeight: 30, maxHeight: .infinity)
-                    }
-                }
-                VStack {
-                    Spacer().frame(height: 16)
-                    Circle()
-                        .fill(isPassed ? Color.gray.opacity(0.5) : isCurrent ? lineColor : Color.clear)
-                        .overlay(
-                            Circle().stroke(
-                                isPassed || isCurrent ? Color.clear : Color.gray.opacity(0.5),
-                                lineWidth: 2
-                            )
-                        )
-                        .frame(width: isCurrent ? 16 : 14, height: isCurrent ? 16 : 14)
-                    Spacer()
-                }
-            }
-            .frame(width: 50)
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(isFirst ? .clear : (isPassed || isCurrent ? lineColor : Color(.separator)))
+                    .frame(width: 3)
+                    .frame(height: 28)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Spacer().frame(height: 16)
+                Circle()
+                    .fill(isPassed ? Color(.tertiaryLabel) : isCurrent ? lineColor : Color.clear)
+                    .overlay(
+                        Circle().stroke(
+                            isPassed || isCurrent ? Color.clear : Color(.separator),
+                            lineWidth: 2
+                        )
+                    )
+                    .frame(width: circleSize, height: circleSize)
+
+                Rectangle()
+                    .fill(isLast ? .clear : (isPassed ? lineColor : Color(.separator)))
+                    .frame(width: 3)
+                    .frame(maxHeight: .infinity)
+                    .frame(minHeight: 20)
+            }
+            .frame(width: 44)
+            .padding(.leading, 8)
+
+            VStack(alignment: .leading, spacing: 3) {
                 Text(stop.name)
                     .font(isCurrent ? .headline : .body)
                     .foregroundStyle(isPassed ? .secondary : .primary)
@@ -534,13 +650,12 @@ private struct TrainTrackingPreviewContent: View {
                         .font(.caption)
                         .foregroundStyle(lineColor)
                 }
-                Spacer().frame(height: 16)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 8)
+            .padding(.leading, 10)
+            .padding(.vertical, 12)
 
             VStack(alignment: .trailing, spacing: 2) {
-                Spacer().frame(height: 16)
                 Text(stop.theoreticalDeparture)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(isPassed ? .secondary : .primary)
@@ -552,11 +667,11 @@ private struct TrainTrackingPreviewContent: View {
                         .padding(.vertical, 1)
                         .background(.orange, in: Capsule())
                 }
-                Spacer().frame(height: 16)
             }
-            .frame(width: 70)
-            .padding(.trailing, 12)
+            .frame(width: 80)
+            .padding(.vertical, 12)
+            .padding(.trailing, 16)
         }
-        .frame(minHeight: 64)
+        .frame(minHeight: 56)
     }
 }

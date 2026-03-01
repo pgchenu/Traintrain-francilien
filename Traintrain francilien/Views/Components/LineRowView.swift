@@ -5,13 +5,7 @@ struct LineRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(line.shortName)
-                .font(.subheadline)
-                .fontWeight(.bold)
-                .foregroundStyle(Color(hex: line.textColorHex))
-                .frame(width: 40, height: 40)
-                .background(Color(hex: line.colorHex))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            LinePictoView(line: line, size: 40)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.name)
@@ -34,5 +28,5 @@ struct LineRowView: View {
         mode: .metro,
         operatorName: "RATP"
     )
-    return LineRowView(line: line)
+    LineRowView(line: line)
 }

@@ -6,40 +6,23 @@ struct SubscriptionRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Badge de la ligne (couleur + nom court) avec indicateur de statut
-            if let line = subscription.line {
-                ZStack(alignment: .topTrailing) {
-                    Text(line.shortName)
-                        .font(.headline)
-                        .fontWeight(.bold)
-                        .foregroundStyle(Color(hex: line.textColorHex))
-                        .frame(width: 44, height: 44)
-                        .background(Color(hex: line.colorHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                    // Point de statut en overlay (sauf si normal)
-                    if lineStatus != .normal {
-                        Circle()
-                            .fill(lineStatus == .interrupted ? Color.red : Color.orange)
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                            .offset(x: 3, y: -3)
-                    }
-                }
-            } else {
-                ZStack(alignment: .topTrailing) {
+            // Badge avec picto officiel IDFM + indicateur de statut
+            ZStack(alignment: .topTrailing) {
+                if let line = subscription.line {
+                    LinePictoView(line: line, size: 44)
+                } else {
                     RoundedRectangle(cornerRadius: 10)
                         .fill(.gray.opacity(0.3))
                         .frame(width: 44, height: 44)
+                }
 
-                    // Point de statut en overlay (sauf si normal)
-                    if lineStatus != .normal {
-                        Circle()
-                            .fill(lineStatus == .interrupted ? Color.red : Color.orange)
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                            .offset(x: 3, y: -3)
-                    }
+                // Point de statut en overlay (sauf si normal)
+                if lineStatus != .normal {
+                    Circle()
+                        .fill(lineStatus == .interrupted ? Color.red : Color.orange)
+                        .frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                        .offset(x: 3, y: -3)
                 }
             }
 

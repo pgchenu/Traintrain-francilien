@@ -8,15 +8,43 @@
 
 /* Begin PBXBuildFile section */
 		0440E8762F519DDA00DE46E8 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 0440E8752F519DDA00DE46E8 /* ZIPFoundation */; };
+		04EC21BA2F50933D009C6774 /* Traintrain francilien/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 04EC21BB2F50933D009C6774 /* Traintrain francilien/Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		04EC21B72F50933D009C6774 /* Traintrain francilien.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Traintrain francilien.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		04EC21BB2F50933D009C6774 /* Traintrain francilien/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Traintrain francilien/Assets.xcassets"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		04FEF71F2F53AB82006E8FCB /* Exceptions for "Traintrain francilien" folder in "Traintrain francilien" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				".claude/agent-memory/arch-debug-ux-expert/architecture.md",
+				".claude/agent-memory/arch-debug-ux-expert/MEMORY.md",
+				".claude/agent-memory/business-logic-api/MEMORY.md",
+				".claude/agent-memory/junior-dev/MEMORY.md",
+				".claude/agents/arch-debug-ux-expert.md",
+				".claude/agents/business-logic-api.md",
+				".claude/agents/junior-dev.md",
+				.claude/settings.local.json,
+				.gitignore,
+				apidocs.md,
+				claude.md,
+				draft.md,
+				project.md,
+				updates.md,
+			);
+			target = 04EC21B62F50933D009C6774 /* Traintrain francilien */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		04EC21B92F50933D009C6774 /* Traintrain francilien */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				04FEF71F2F53AB82006E8FCB /* Exceptions for "Traintrain francilien" folder in "Traintrain francilien" target */,
+			);
 			path = "Traintrain francilien";
 			sourceTree = "<group>";
 		};
@@ -39,6 +67,7 @@
 			children = (
 				04EC21B92F50933D009C6774 /* Traintrain francilien */,
 				04EC21B82F50933D009C6774 /* Products */,
+				04FEF6A22F53AB34006E8FCB /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -50,6 +79,14 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		04FEF6A22F53AB34006E8FCB /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				04EC21BB2F50933D009C6774 /* Traintrain francilien/Assets.xcassets */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -59,6 +96,7 @@
 			buildPhases = (
 				04EC21B32F50933D009C6774 /* Sources */,
 				04EC21B42F50933D009C6774 /* Frameworks */,
+				04EC21B52F50933D009C6774 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -111,6 +149,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		04EC21B52F50933D009C6774 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				04EC21BA2F50933D009C6774 /* Traintrain francilien/Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		04EC21B32F50933D009C6774 /* Sources */ = {
