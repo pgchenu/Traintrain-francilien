@@ -32,8 +32,9 @@ struct Traintrain_francilienApp: App {
         WindowGroup {
             ContentView()
                 .task {
-                    // Configurer les services avec le ModelContainer
-                    if let apiKey = await KeychainService.shared.getPRIMApiKey() {
+                    NavitiaCatalogService.shared.configure(with: sharedModelContainer)
+                    let apiKey = Secrets.primAPIKey
+                    if !apiKey.isEmpty {
                         await NavitiaCatalogService.shared.importCatalogIfNeeded(apiKey: apiKey)
                     }
                 }

@@ -34,11 +34,6 @@
 				draft.md,
 				project.md,
 				updates.md,
-				"Models/Route.swift",
-				"Models/Trip.swift",
-				"Models/StopTime.swift",
-				"Services/GTFSDownloadService.swift",
-				"Services/GTFSParser.swift",
 			);
 			target = 04EC21B62F50933D009C6774 /* Traintrain francilien */;
 		};

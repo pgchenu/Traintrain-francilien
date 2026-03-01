@@ -3,12 +3,11 @@ import SwiftData
 
 struct SelectSegmentView: View {
     let line: Line
-    let onSubscribe: (Stop?, Stop?) -> Void
+    let onSubscribe: (Stop, Stop, String?) -> Void
 
-    @Environment(\.modelContext) private var modelContext
     @State private var fromStop: Stop? = nil
     @State private var toStop: Stop? = nil
-    @State private var segmentMode = false
+    @State private var isResolvingRoute = false
 
     var body: some View {
         Form {
@@ -35,52 +34,57 @@ struct SelectSegmentView: View {
                 .listRowBackground(Color.clear)
             }
 
-            // Toggle : toute la ligne ou segment
-            Section {
-                Toggle("Segment gare à gare", isOn: $segmentMode)
-            } footer: {
-                Text(segmentMode
-                    ? "Vous ne verrez que les trains entre vos deux gares."
-                    : "Vous verrez tous les trains de la ligne.")
-            }
-
-            // Sélection des gares si segment activé
-            if segmentMode {
-                Section("Gare de départ") {
-                    NavigationLink {
-                        StopPickerView(line: line, selectedStop: $fromStop, title: "Gare de départ")
-                    } label: {
-                        HStack {
-                            Text(fromStop?.name ?? "Choisir une gare")
-                                .foregroundStyle(fromStop == nil ? .secondary : .primary)
-                            Spacer()
-                        }
-                    }
-                }
-
-                Section("Gare d'arrivée") {
-                    NavigationLink {
-                        StopPickerView(line: line, selectedStop: $toStop, title: "Gare d'arrivée")
-                    } label: {
-                        HStack {
-                            Text(toStop?.name ?? "Choisir une gare")
-                                .foregroundStyle(toStop == nil ? .secondary : .primary)
-                            Spacer()
-                        }
-                    }
+            Section("Gare de départ") {
+                NavigationLink {
+                    StopPickerView(line: line, selectedStop: $fromStop, title: "Gare de départ")
+                } label: {
+                    Text(fromStop?.name ?? "Choisir une gare")
+                        .foregroundStyle(fromStop == nil ? .secondary : .primary)
                 }
             }
 
-            // Bouton d'abonnement
+            Section("Gare d'arrivée") {
+                NavigationLink {
+                    StopPickerView(line: line, selectedStop: $toStop, title: "Gare d'arrivée")
+                } label: {
+                    Text(toStop?.name ?? "Choisir une gare")
+                        .foregroundStyle(toStop == nil ? .secondary : .primary)
+                }
+            }
+
             Section {
                 Button {
-                    onSubscribe(segmentMode ? fromStop : nil, segmentMode ? toStop : nil)
+                    guard let from = fromStop, let to = toStop else { return }
+                    isResolvingRoute = true
+                    Task {
+                        let routeId = await NavitiaService.shared.resolvePreferredRoute(
+                            lineId: line.id,
+                            fromStopId: from.stopId,
+                            toStopId: to.stopId,
+                            apiKey: Secrets.primAPIKey
+                        )
+                        isResolvingRoute = false
+                        onSubscribe(from, to, routeId)
+                    }
                 } label: {
-                    Text("S'abonner à cette ligne")
+                    if isResolvingRoute {
+                        HStack {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                            Text("Calcul du sens…")
+                        }
                         .frame(maxWidth: .infinity)
-                        .fontWeight(.semibold)
+                    } else {
+                        Text("S'abonner à cette ligne")
+                            .frame(maxWidth: .infinity)
+                            .fontWeight(.semibold)
+                    }
                 }
-                .disabled(segmentMode && (fromStop == nil || toStop == nil))
+                .disabled(fromStop == nil || toStop == nil || isResolvingRoute)
+            } footer: {
+                Text("Les départs affichés seront filtrés dans le sens de votre gare d'arrivée.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Configurer l'abonnement")
@@ -98,6 +102,6 @@ struct SelectSegmentView: View {
         mode: .metro,
         operatorName: "RATP"
     )
-    return SelectSegmentView(line: line, onSubscribe: { _, _ in })
+    return SelectSegmentView(line: line, onSubscribe: { _, _, _ in })
         .modelContainer(for: [Line.self, Stop.self, Subscription.self], inMemory: true)
 }

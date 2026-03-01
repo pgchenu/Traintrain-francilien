@@ -57,12 +57,11 @@ public enum PRIMError: LocalizedError {
     }
 }
 
-// URLs de base PRIM — définies au niveau fichier (nonisolated) pour éviter
-// les problèmes d'isolation d'acteur avec Constants.API.primBaseURL en Swift 6.
+// URLs de base PRIM — définies au niveau fichier (au-dessus de l'acteur)
+// pour éviter les problèmes d'isolation d'acteur avec Constants.API.primBaseURL en Swift 6.
 // - SIRI Lite (stop-monitoring, general-message) : prim.iledefrance-mobilites.fr/marketplace
 // - Temps réel ligne (line-reports) : api-iv.iledefrance-mobilites.fr/tr
-private let primSIRIBaseURL     = "https://prim.iledefrance-mobilites.fr/marketplace"
-private let primLineReportsBase = "https://api-iv.iledefrance-mobilites.fr"
+private let primSIRIBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace"
 
 // MARK: - Service principal
 
@@ -122,7 +121,7 @@ public actor PRIMService {
     public func fetchNextDepartures(stopId: String, apiKey: String) async throws -> [RealTimeDeparture] {
         guard !apiKey.isEmpty else { throw PRIMError.apiKeyMissing }
 
-        let url = try buildURL(base: primSIRIBaseURL, path: "/stop-monitoring", queryItems: [
+        let url = try await buildURL(base: primSIRIBaseURL, path: "/stop-monitoring", queryItems: [
             URLQueryItem(name: "MonitoringRef", value: siriMonitoringRef(from: stopId))
         ])
 
@@ -161,14 +160,14 @@ public actor PRIMService {
         return departures.sorted { $0.aimedDeparture < $1.aimedDeparture }
     }
 
-    /// Récupère les perturbations actives pour une ligne via l'endpoint SIRI SituationExchange PRIM.
+    /// Récupère les perturbations actives pour une ligne via l'endpoint GeneralMessage PRIM.
     ///
-    /// Endpoint : GET /tr/line-reports?LineRef={lineId}
+    /// Endpoint : GET /marketplace/general-message?LineRef={lineId}
     /// Header   : apikey: {apiKey}
     ///
     /// Deux formats de réponse sont tentés dans l'ordre :
-    ///   1. `SituationExchangeDelivery` (format principal)
-    ///   2. `GeneralMessageDelivery` (fallback pour certaines lignes)
+    ///   1. `SituationExchangeDelivery` (format enrichi, si présent dans la réponse)
+    ///   2. `GeneralMessageDelivery` (format principal de cet endpoint)
     ///
     /// En cas d'échec du parsing (format inconnu, réponse vide), retourne `[]`
     /// sans lever d'erreur — les perturbations sont non critiques pour l'UX.
@@ -179,7 +178,7 @@ public actor PRIMService {
     public func fetchDisruptions(lineId: String, apiKey: String) async throws -> [DisruptionDTO] {
         guard !apiKey.isEmpty else { throw PRIMError.apiKeyMissing }
 
-        let url = try buildURL(base: primLineReportsBase, path: "/tr/line-reports", queryItems: [
+        let url = try await buildURL(base: primSIRIBaseURL, path: "/general-message", queryItems: [
             URLQueryItem(name: "LineRef", value: siriLineRef(from: lineId))
         ])
 
@@ -413,7 +412,7 @@ public actor PRIMService {
 // Reproduisent fidèlement la structure imbriquée de la réponse PRIM.
 // Les champs optionnels reflètent les variations de l'API (arrêts sans temps réel, etc.).
 
-private struct SiriEnvelope: Decodable {
+private nonisolated struct SiriEnvelope: Decodable {
     let siri: ServiceWrapper
 
     enum CodingKeys: String, CodingKey {
@@ -426,15 +425,20 @@ private struct SiriEnvelope: Decodable {
     }
 }
 
-private struct ServiceWrapper: Decodable {
+private nonisolated struct ServiceWrapper: Decodable {
     let serviceDelivery: ServiceDelivery
 
     enum CodingKeys: String, CodingKey {
         case serviceDelivery = "ServiceDelivery"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        serviceDelivery = try container.decode(ServiceDelivery.self, forKey: .serviceDelivery)
+    }
 }
 
-private struct ServiceDelivery: Decodable {
+private nonisolated struct ServiceDelivery: Decodable {
     let responseTimestamp: Date?
     let stopMonitoringDelivery: [StopMonitoringDelivery]
 
@@ -442,25 +446,41 @@ private struct ServiceDelivery: Decodable {
         case responseTimestamp      = "ResponseTimestamp"
         case stopMonitoringDelivery = "StopMonitoringDelivery"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        responseTimestamp = try container.decodeIfPresent(Date.self, forKey: .responseTimestamp)
+        stopMonitoringDelivery = try container.decode([StopMonitoringDelivery].self, forKey: .stopMonitoringDelivery)
+    }
 }
 
-private struct StopMonitoringDelivery: Decodable {
+private nonisolated struct StopMonitoringDelivery: Decodable {
     let monitoredStopVisit: [MonitoredStopVisit]?
 
     enum CodingKeys: String, CodingKey {
         case monitoredStopVisit = "MonitoredStopVisit"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        monitoredStopVisit = try container.decodeIfPresent([MonitoredStopVisit].self, forKey: .monitoredStopVisit)
+    }
 }
 
-private struct MonitoredStopVisit: Decodable {
+private nonisolated struct MonitoredStopVisit: Decodable {
     let monitoredVehicleJourney: MonitoredVehicleJourney
 
     enum CodingKeys: String, CodingKey {
         case monitoredVehicleJourney = "MonitoredVehicleJourney"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        monitoredVehicleJourney = try container.decode(MonitoredVehicleJourney.self, forKey: .monitoredVehicleJourney)
+    }
 }
 
-private struct MonitoredVehicleJourney: Decodable {
+private nonisolated struct MonitoredVehicleJourney: Decodable {
     let lineRef: LineRefValue
     let publishedLineName: [ValueWrapper]?
     let destinationName: [ValueWrapper]?
@@ -472,19 +492,45 @@ private struct MonitoredVehicleJourney: Decodable {
         case destinationName   = "DestinationName"
         case monitoredCall     = "MonitoredCall"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        lineRef = try container.decode(LineRefValue.self, forKey: .lineRef)
+        publishedLineName = try container.decodeIfPresent([ValueWrapper].self, forKey: .publishedLineName)
+        destinationName = try container.decodeIfPresent([ValueWrapper].self, forKey: .destinationName)
+        monitoredCall = try container.decode(MonitoredCall.self, forKey: .monitoredCall)
+    }
 }
 
 /// `{ "value": "STIF:Line::C01742:" }`
-private struct LineRefValue: Decodable {
+private nonisolated struct LineRefValue: Decodable {
     let value: String
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        value = try container.decode(String.self, forKey: .value)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case value
+    }
 }
 
 /// Utilisé pour `PublishedLineName` et `DestinationName` (tableaux d'objets `{ "value": "..." }`).
-private struct ValueWrapper: Decodable {
+private nonisolated struct ValueWrapper: Decodable {
     let value: String
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        value = try container.decode(String.self, forKey: .value)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case value
+    }
 }
 
-private struct MonitoredCall: Decodable {
+private nonisolated struct MonitoredCall: Decodable {
     let aimedDepartureTime: Date?
     let expectedDepartureTime: Date?
     let departureStatus: String?
@@ -493,6 +539,13 @@ private struct MonitoredCall: Decodable {
         case aimedDepartureTime    = "AimedDepartureTime"
         case expectedDepartureTime = "ExpectedDepartureTime"
         case departureStatus       = "DepartureStatus"
+    }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        aimedDepartureTime = try container.decodeIfPresent(Date.self, forKey: .aimedDepartureTime)
+        expectedDepartureTime = try container.decodeIfPresent(Date.self, forKey: .expectedDepartureTime)
+        departureStatus = try container.decodeIfPresent(String.self, forKey: .departureStatus)
     }
 }
 
@@ -515,7 +568,7 @@ public struct DisruptionDTO: Sendable {
 // MARK: - Modèles Codable SIRI SituationExchange (privés)
 // Structure attendue : Siri.ServiceDelivery.SituationExchangeDelivery[].Situations.PtSituationElement[]
 
-private struct SiriDisruptionEnvelope: Decodable {
+private nonisolated struct SiriDisruptionEnvelope: Decodable {
     let siri: DisruptionServiceWrapper
 
     enum CodingKeys: String, CodingKey {
@@ -528,15 +581,20 @@ private struct SiriDisruptionEnvelope: Decodable {
     }
 }
 
-private struct DisruptionServiceWrapper: Decodable {
+private nonisolated struct DisruptionServiceWrapper: Decodable {
     let serviceDelivery: DisruptionServiceDelivery
 
     enum CodingKeys: String, CodingKey {
         case serviceDelivery = "ServiceDelivery"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        serviceDelivery = try container.decode(DisruptionServiceDelivery.self, forKey: .serviceDelivery)
+    }
 }
 
-private struct DisruptionServiceDelivery: Decodable {
+private nonisolated struct DisruptionServiceDelivery: Decodable {
     let situationExchangeDelivery: [SituationExchangeDelivery]?
     let generalMessageDelivery: [GeneralMessageDelivery]?
 
@@ -544,25 +602,41 @@ private struct DisruptionServiceDelivery: Decodable {
         case situationExchangeDelivery = "SituationExchangeDelivery"
         case generalMessageDelivery    = "GeneralMessageDelivery"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        situationExchangeDelivery = try container.decodeIfPresent([SituationExchangeDelivery].self, forKey: .situationExchangeDelivery)
+        generalMessageDelivery = try container.decodeIfPresent([GeneralMessageDelivery].self, forKey: .generalMessageDelivery)
+    }
 }
 
-private struct SituationExchangeDelivery: Decodable {
+private nonisolated struct SituationExchangeDelivery: Decodable {
     let situations: SituationsWrapper?
 
     enum CodingKeys: String, CodingKey {
         case situations = "Situations"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        situations = try container.decodeIfPresent(SituationsWrapper.self, forKey: .situations)
+    }
 }
 
-private struct SituationsWrapper: Decodable {
+private nonisolated struct SituationsWrapper: Decodable {
     let ptSituationElement: [PtSituationElement]?
 
     enum CodingKeys: String, CodingKey {
         case ptSituationElement = "PtSituationElement"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ptSituationElement = try container.decodeIfPresent([PtSituationElement].self, forKey: .ptSituationElement)
+    }
 }
 
-private struct PtSituationElement: Decodable {
+private nonisolated struct PtSituationElement: Decodable {
     let situationNumber: ValueWrapper?
     let validityPeriod: [ValidityPeriod]?
     let summary: [ValueWrapper]?
@@ -580,9 +654,20 @@ private struct PtSituationElement: Decodable {
         case severity        = "Severity"
         case consequences    = "Consequences"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        situationNumber = try container.decodeIfPresent(ValueWrapper.self, forKey: .situationNumber)
+        validityPeriod = try container.decodeIfPresent([ValidityPeriod].self, forKey: .validityPeriod)
+        summary = try container.decodeIfPresent([ValueWrapper].self, forKey: .summary)
+        description = try container.decodeIfPresent([ValueWrapper].self, forKey: .description)
+        keywords = try container.decodeIfPresent([ValueWrapper].self, forKey: .keywords)
+        severity = try container.decodeIfPresent(String.self, forKey: .severity)
+        consequences = try container.decodeIfPresent(ConsequencesWrapper.self, forKey: .consequences)
+    }
 }
 
-private struct ValidityPeriod: Decodable {
+private nonisolated struct ValidityPeriod: Decodable {
     let startTime: Date?
     let endTime: Date?
 
@@ -590,28 +675,44 @@ private struct ValidityPeriod: Decodable {
         case startTime = "StartTime"
         case endTime   = "EndTime"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        startTime = try container.decodeIfPresent(Date.self, forKey: .startTime)
+        endTime = try container.decodeIfPresent(Date.self, forKey: .endTime)
+    }
 }
 
-private struct ConsequencesWrapper: Decodable {
+private nonisolated struct ConsequencesWrapper: Decodable {
     let consequence: [Consequence]?
 
     enum CodingKeys: String, CodingKey {
         case consequence = "Consequence"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        consequence = try container.decodeIfPresent([Consequence].self, forKey: .consequence)
+    }
 }
 
-private struct Consequence: Decodable {
+private nonisolated struct Consequence: Decodable {
     let condition: String?
 
     enum CodingKeys: String, CodingKey {
         case condition = "Condition"
+    }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        condition = try container.decodeIfPresent(String.self, forKey: .condition)
     }
 }
 
 // MARK: - Modèles Codable SIRI GeneralMessage (fallback)
 // Structure : Siri.ServiceDelivery.GeneralMessageDelivery[].InfoMessage[]
 
-private struct SiriGeneralMessageEnvelope: Decodable {
+private nonisolated struct SiriGeneralMessageEnvelope: Decodable {
     let siri: GeneralMessageServiceWrapper
 
     enum CodingKeys: String, CodingKey {
@@ -624,31 +725,46 @@ private struct SiriGeneralMessageEnvelope: Decodable {
     }
 }
 
-private struct GeneralMessageServiceWrapper: Decodable {
+private nonisolated struct GeneralMessageServiceWrapper: Decodable {
     let serviceDelivery: GeneralMessageServiceDelivery
 
     enum CodingKeys: String, CodingKey {
         case serviceDelivery = "ServiceDelivery"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        serviceDelivery = try container.decode(GeneralMessageServiceDelivery.self, forKey: .serviceDelivery)
+    }
 }
 
-private struct GeneralMessageServiceDelivery: Decodable {
+private nonisolated struct GeneralMessageServiceDelivery: Decodable {
     let generalMessageDelivery: [GeneralMessageDelivery]?
 
     enum CodingKeys: String, CodingKey {
         case generalMessageDelivery = "GeneralMessageDelivery"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        generalMessageDelivery = try container.decodeIfPresent([GeneralMessageDelivery].self, forKey: .generalMessageDelivery)
+    }
 }
 
-private struct GeneralMessageDelivery: Decodable {
+private nonisolated struct GeneralMessageDelivery: Decodable {
     let infoMessage: [InfoMessage]?
 
     enum CodingKeys: String, CodingKey {
         case infoMessage = "InfoMessage"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        infoMessage = try container.decodeIfPresent([InfoMessage].self, forKey: .infoMessage)
+    }
 }
 
-private struct InfoMessage: Decodable {
+private nonisolated struct InfoMessage: Decodable {
     let infoMessageIdentifier: ValueWrapper?
     let validUntilTime: Date?
     let content: InfoContent?
@@ -658,20 +774,37 @@ private struct InfoMessage: Decodable {
         case validUntilTime        = "ValidUntilTime"
         case content               = "Content"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        infoMessageIdentifier = try container.decodeIfPresent(ValueWrapper.self, forKey: .infoMessageIdentifier)
+        validUntilTime = try container.decodeIfPresent(Date.self, forKey: .validUntilTime)
+        content = try container.decodeIfPresent(InfoContent.self, forKey: .content)
+    }
 }
 
-private struct InfoContent: Decodable {
+private nonisolated struct InfoContent: Decodable {
     let message: [InfoMessageBlock]?
 
     enum CodingKeys: String, CodingKey {
         case message = "Message"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        message = try container.decodeIfPresent([InfoMessageBlock].self, forKey: .message)
+    }
 }
 
-private struct InfoMessageBlock: Decodable {
+private nonisolated struct InfoMessageBlock: Decodable {
     let messageText: [ValueWrapper]?
 
     enum CodingKeys: String, CodingKey {
         case messageText = "MessageText"
+    }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        messageText = try container.decodeIfPresent([ValueWrapper].self, forKey: .messageText)
     }
 }

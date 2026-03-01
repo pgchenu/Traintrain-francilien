@@ -145,43 +145,53 @@ final class NavitiaCatalogService {
     private func importLineWithStops(line: [String: Any], apiKey: String, context: ModelContext) async throws {
         guard let lineId = line["id"] as? String else { return }
         guard let lineName = line["name"] as? String else { return }
+        let shortName = (line["code"] as? String) ?? ""
+        let operatorName = ((line["network"] as? [String: Any])?["name"] as? String) ?? "Unknown"
 
         // Mapper commercial_mode -> TransportMode
         let transportMode = mapCommercialMode(line: line)
 
         // Upsert la ligne
-        var fetchDescriptor = FetchDescriptor<Line>(
+        let fetchDescriptor = FetchDescriptor<Line>(
             predicate: #Predicate { $0.id == lineId }
         )
         let existingLine = try context.fetch(fetchDescriptor).first
 
         if let existing = existingLine {
             existing.name = lineName
-            existing.transportMode = transportMode
+            existing.shortName = shortName
+            existing.mode = transportMode
+            existing.colorHex = extractColor(from: line)
+            existing.operatorName = operatorName
         } else {
             let newLine = Line(
                 id: lineId,
                 name: lineName,
-                transportMode: transportMode,
-                color: extractColor(from: line),
-                textColor: "#FFFFFF"
+                shortName: shortName,
+                colorHex: extractColor(from: line),
+                textColorHex: "#FFFFFF",
+                mode: transportMode,
+                operatorName: operatorName
             )
             context.insert(newLine)
         }
 
         // Récupérer et importer les arrêts
         let stops = try await fetchStopsForLine(lineId: lineId, apiKey: apiKey)
-        for (index, stop) in stops.enumerated() {
-            try importStop(stop: stop, lineId: lineId, sequence: index, context: context)
+        for stop in stops {
+            try importStop(stop: stop, lineId: lineId, context: context)
         }
     }
 
-    private func importStop(stop: [String: Any], lineId: String, sequence: Int, context: ModelContext) throws {
+    private func importStop(stop: [String: Any], lineId: String, context: ModelContext) throws {
         guard let stopId = stop["id"] as? String else { return }
         guard let stopName = stop["name"] as? String else { return }
+        let coord = stop["coord"] as? [String: Any]
+        let latitude = coord?["lat"] as? Double ?? 0.0
+        let longitude = coord?["lon"] as? Double ?? 0.0
 
         // Upsert l'arrêt
-        var fetchDescriptor = FetchDescriptor<Stop>(
+        let fetchDescriptor = FetchDescriptor<Stop>(
             predicate: #Predicate { $0.stopId == stopId }
         )
         let existingStop = try context.fetch(fetchDescriptor).first
@@ -190,25 +200,22 @@ final class NavitiaCatalogService {
             let newStop = Stop(
                 stopId: stopId,
                 name: stopName,
-                lat: stop["coord"]?["lat"] as? Double,
-                lon: stop["coord"]?["lon"] as? Double
+                latitude: latitude,
+                longitude: longitude
             )
             context.insert(newStop)
         }
 
         // Créer ou mettre à jour la relation RouteStop
-        let routeStopId = "\(lineId)_\(stopId)"
-        var rsDescriptor = FetchDescriptor<RouteStop>(
-            predicate: #Predicate { $0.id == routeStopId }
+        let rsDescriptor = FetchDescriptor<RouteStop>(
+            predicate: #Predicate { $0.routeId == lineId && $0.stopId == stopId }
         )
         let existingRS = try context.fetch(rsDescriptor).first
 
         if existingRS == nil {
             let routeStop = RouteStop(
-                id: routeStopId,
-                lineId: lineId,
-                stopId: stopId,
-                sequence: sequence
+                routeId: lineId,
+                stopId: stopId
             )
             context.insert(routeStop)
         }
@@ -233,8 +240,7 @@ final class NavitiaCatalogService {
     }
 
     private func buildURL(path: String, queryItems: [URLQueryItem]) throws -> URL {
-        var components = URLComponents(string: navitiaBaseURL)
-        components?.path = path
+        var components = URLComponents(string: navitiaBaseURL + path)
         components?.queryItems = queryItems
         guard let url = components?.url else {
             throw URLError(.badURL)

@@ -9,6 +9,7 @@ final class Subscription {
     var toStopId: String?
     var fromStopName: String?
     var toStopName: String?
+    var preferredRouteId: String?   // route_id Navitia du sens souhaité
     var createdAt: Date
     var displayOrder: Int
     @Relationship var line: Line?
@@ -20,6 +21,7 @@ final class Subscription {
         toStopId: String? = nil,
         fromStopName: String? = nil,
         toStopName: String? = nil,
+        preferredRouteId: String? = nil,
         createdAt: Date = Date(),
         displayOrder: Int = 0,
         line: Line? = nil
@@ -30,6 +32,7 @@ final class Subscription {
         self.toStopId = toStopId
         self.fromStopName = fromStopName
         self.toStopName = toStopName
+        self.preferredRouteId = preferredRouteId
         self.createdAt = createdAt
         self.displayOrder = displayOrder
         self.line = line

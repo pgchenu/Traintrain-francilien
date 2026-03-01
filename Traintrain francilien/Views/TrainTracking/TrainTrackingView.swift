@@ -84,7 +84,7 @@ struct TrainTrackingView: View {
                     viewModel.startTracking()
                     // Auto-scroll initial vers le prochain arret
                     let nextIndex = min(viewModel.currentSegmentIndex + 1, viewModel.stops.count - 1)
-                    if nextIndex < viewModel.stops.count {
+                    if nextIndex >= 0 && nextIndex < viewModel.stops.count {
                         withAnimation(.easeInOut(duration: 0.5)) {
                             proxy.scrollTo(viewModel.stops[nextIndex].id, anchor: .center)
                         }

@@ -10,17 +10,30 @@ struct DepartureRowView: View {
             // MARK: Heure principale
             timeColumn
 
-            // MARK: Destination et heure d'arrivée optionnelle
+            // MARK: Destination et informations secondaires
             VStack(alignment: .leading, spacing: 2) {
                 Text(departure.headsign)
                     .font(.body)
                     .lineLimit(1)
 
-                if let arrival = departure.arrivalTime {
-                    Text("Arrivée : \(arrival)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if let mission = departure.missionCode {
+                        Text(mission)
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(.secondary.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                    if let arrival = departure.arrivalTime {
+                        Text("Arrivée : \(arrival)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .frame(minHeight: departure.missionCode != nil || departure.arrivalTime != nil ? nil : 0)
             }
 
             Spacer()
@@ -154,15 +167,16 @@ struct StatusBadge: View {
     )
 
     List {
-        // Sans temps réel (GTFS pur)
+        // Transilien avec code mission (SOPA)
         DepartureRowView(departure: LineDetailViewModel.Departure(
             id: "trip-0",
             tripId: "trip-0",
-            headsign: "Cergy-le-Haut",
-            departureTime: "07:30:00",
+            headsign: "Saint-Nom-la-Bretèche Forêt de Marly",
+            missionCode: "SOPA",
+            departureTime: "21:51:00",
             arrivalTime: nil
         ))
-        // À l'heure
+        // RER sans code mission, à l'heure
         DepartureRowView(departure: LineDetailViewModel.Departure(
             id: "trip-1",
             tripId: "trip-1",
@@ -171,11 +185,12 @@ struct StatusBadge: View {
             arrivalTime: nil,
             realTimeInfo: rtOnTime
         ))
-        // En retard
+        // En retard + code mission
         DepartureRowView(departure: LineDetailViewModel.Departure(
             id: "trip-2",
             tripId: "trip-2",
-            headsign: "Boissy-Saint-Léger",
+            headsign: "Versailles Rive Droite",
+            missionCode: "VOLA",
             departureTime: "07:48:00",
             arrivalTime: "08:15:00",
             realTimeInfo: rtDelayed

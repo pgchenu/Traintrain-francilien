@@ -6,7 +6,9 @@ import Foundation
 /// Codable pour la sérialisation en cache persistant.
 public struct NavitiaDeparture: Sendable, Codable {
     public let lineId: String        // "line:IDFM:C01742" (Navitia format)
-    public let direction: String     // destination affichée (ex: "Chartres")
+    public let routeId: String?      // "route:IDFM:..." — sens unique de circulation
+    public let direction: String     // destination affichée (ex: "Saint-Nom-la-Bretèche...")
+    public let missionCode: String?  // code mission Transilien 4 lettres (ex: "SOPA", "VOLA")
     public let departureDate: Date   // heure de départ locale Paris
     public let tripId: String?       // vehicle_journey ID (appariement temps réel)
 }
@@ -142,11 +144,14 @@ public actor NavitiaService {
             guard let departureDate = parseNavitiaDatetime(rawTime) else { return nil }
 
             let lineId = item.links?.first(where: { $0.type == "line" })?.id ?? ""
+            let routeId = item.links?.first(where: { $0.type == "route" })?.id
             let tripId = item.links?.first(where: { $0.type == "vehicle_journey" })?.id
 
             return NavitiaDeparture(
                 lineId: lineId,
+                routeId: routeId,
                 direction: item.displayInformations.direction,
+                missionCode: item.displayInformations.headsign,
                 departureDate: departureDate,
                 tripId: tripId
             )
@@ -199,11 +204,124 @@ public actor NavitiaService {
         } ?? []
     }
 
+    /// Détermine les `route_id` Navitia correspondant au sens voulu.
+    ///
+    /// Retourne une chaîne séparée par virgules de tous les route_id valides (souvent 1, parfois 2+
+    /// pour des lignes avec plusieurs branches partageant le même tronçon).
+    ///
+    /// Algorithme : pour chaque route de la ligne, on vérifie que :
+    ///   1. La route contient à la fois `fromStopId` et `toStopId`
+    ///   2. `toStop` est géographiquement PLUS PROCHE du terminus que `fromStop`
+    ///      → garantit que le train passe par `toStop` en allant de `fromStop` vers le terminus.
+    ///
+    /// Les stop_areas Navitia sont en ordre alphabétique (pas route) — d'où l'utilisation
+    /// des coordonnées géographiques.
+    public func resolvePreferredRoute(lineId: String, fromStopId: String, toStopId: String, apiKey: String) async -> String? {
+        guard !apiKey.isEmpty else { return nil }
+
+        let navLineId  = navitiaLineId(from: lineId)
+        let fromAreaId = navitiaStopAreaId(from: fromStopId)
+        let toAreaId   = navitiaStopAreaId(from: toStopId)
+
+        var matching: [String] = []
+
+        do {
+            let routes = try await fetchRoutesWithTerminus(lineId: navLineId, apiKey: apiKey)
+            for route in routes {
+                let stops = try await fetchStopAreaCoords(forRoute: route.id, apiKey: apiKey)
+
+                guard let fromCoord = stops[fromAreaId],
+                      let toCoord   = stops[toAreaId] else { continue }
+
+                // Le bon sens : toStop plus proche du terminus que fromStop
+                let distFrom = haversineKm(fromCoord, route.terminus)
+                let distTo   = haversineKm(toCoord,   route.terminus)
+                if distTo < distFrom {
+                    matching.append(route.id)
+                }
+            }
+        } catch {
+            #if DEBUG
+            print("[NavitiaService] resolvePreferredRoute error: \(error)")
+            #endif
+        }
+
+        guard !matching.isEmpty else { return nil }
+        return matching.joined(separator: ",")
+    }
+
     /// Invalide le cache pour un arrêt donné (force un rechargement au prochain appel).
     public func invalidateCache(for gtfsStopId: String) {
         let stopAreaId = navitiaStopAreaId(from: gtfsStopId)
         let key = "\(stopAreaId)_\(calendarDay(from: Date()))"
         memoryCache.removeValue(forKey: key)
+    }
+
+    // MARK: - Résolution de route (sens)
+
+    private struct RouteInfo {
+        let id: String
+        let terminus: (lat: Double, lon: Double)
+    }
+
+    /// Retourne les routes d'une ligne avec les coordonnées de leur terminus.
+    private func fetchRoutesWithTerminus(lineId: String, apiKey: String) async throws -> [RouteInfo] {
+        let encodedId = lineId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? lineId
+        let url = try buildURL(path: "/lines/\(encodedId)/routes", queryItems: [
+            URLQueryItem(name: "count", value: "30"),
+        ])
+        var request = URLRequest(url: url)
+        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+
+        let data = try await performRequest(request)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let routes = json["routes"] as? [[String: Any]] else { return [] }
+
+        return routes.compactMap { r -> RouteInfo? in
+            guard let id = r["id"] as? String else { return nil }
+            let coord = ((r["direction"] as? [String: Any])?["stop_area"] as? [String: Any])?["coord"] as? [String: Any]
+            let lat = Double(coord?["lat"] as? String ?? "") ?? 0
+            let lon = Double(coord?["lon"] as? String ?? "") ?? 0
+            guard lat != 0 || lon != 0 else { return nil }
+            return RouteInfo(id: id, terminus: (lat: lat, lon: lon))
+        }
+    }
+
+    /// Retourne les stop_areas d'une route avec leurs coordonnées géographiques.
+    private func fetchStopAreaCoords(forRoute routeId: String, apiKey: String) async throws -> [String: (lat: Double, lon: Double)] {
+        let encodedId = routeId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? routeId
+        let url = try buildURL(path: "/routes/\(encodedId)/stop_areas", queryItems: [
+            URLQueryItem(name: "count", value: "200"),
+        ])
+        var request = URLRequest(url: url)
+        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+
+        let data = try await performRequest(request)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let areas = json["stop_areas"] as? [[String: Any]] else { return [:] }
+
+        var result: [String: (lat: Double, lon: Double)] = [:]
+        for area in areas {
+            guard let id    = area["id"] as? String,
+                  let coord = area["coord"] as? [String: Any],
+                  let lat   = Double(coord["lat"] as? String ?? ""),
+                  let lon   = Double(coord["lon"] as? String ?? "") else { continue }
+            result[id] = (lat: lat, lon: lon)
+        }
+        return result
+    }
+
+    /// Distance en km entre deux points (Haversine, précision suffisante pour ~100 km).
+    nonisolated private func haversineKm(
+        _ a: (lat: Double, lon: Double),
+        _ b: (lat: Double, lon: Double)
+    ) -> Double {
+        let R = 6_371.0
+        let dLat = (b.lat - a.lat) * .pi / 180
+        let dLon = (b.lon - a.lon) * .pi / 180
+        let sinLat = sin(dLat / 2), sinLon = sin(dLon / 2)
+        let c = 2 * asin(sqrt(sinLat * sinLat + cos(a.lat * .pi / 180) * cos(b.lat * .pi / 180) * sinLon * sinLon))
+        return R * c
     }
 
     // MARK: - Conversion d'identifiants GTFS → Navitia
@@ -347,11 +465,20 @@ public actor NavitiaService {
 // MARK: - Modèles Codable Navitia (privés)
 // Structure de la réponse GET /stop_areas/{id}/departures
 
-private struct NavitiaDeparturesResponse: Decodable {
+private nonisolated struct NavitiaDeparturesResponse: Decodable {
     let departures: [NavitiaDepartureItem]
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        departures = try container.decode([NavitiaDepartureItem].self, forKey: .departures)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case departures
+    }
 }
 
-private struct NavitiaDepartureItem: Decodable {
+private nonisolated struct NavitiaDepartureItem: Decodable {
     let displayInformations: NavitiaDisplayInfo
     let stopDateTime: NavitiaStopDateTime
     let links: [NavitiaLink]?
@@ -361,14 +488,33 @@ private struct NavitiaDepartureItem: Decodable {
         case stopDateTime        = "stop_date_time"
         case links
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        displayInformations = try container.decode(NavitiaDisplayInfo.self, forKey: .displayInformations)
+        stopDateTime = try container.decode(NavitiaStopDateTime.self, forKey: .stopDateTime)
+        links = try container.decodeIfPresent([NavitiaLink].self, forKey: .links)
+    }
 }
 
-private struct NavitiaDisplayInfo: Decodable {
+private nonisolated struct NavitiaDisplayInfo: Decodable {
     let direction: String
     let label: String
+    let headsign: String?   // code mission 4 lettres (ex: "SOPA") — présent sur les Transilien
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        direction = try container.decode(String.self, forKey: .direction)
+        label     = try container.decode(String.self, forKey: .label)
+        headsign  = try container.decodeIfPresent(String.self, forKey: .headsign)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case direction, label, headsign
+    }
 }
 
-private struct NavitiaStopDateTime: Decodable {
+private nonisolated struct NavitiaStopDateTime: Decodable {
     /// Heure de départ temps réel (ou théorique si pas de RT).
     let departureDatetime: String
     /// Heure de départ théorique (grille de base). Préférée pour l'affichage.
@@ -378,24 +524,45 @@ private struct NavitiaStopDateTime: Decodable {
         case departureDatetime     = "departure_date_time"
         case baseDepartureDatetime = "base_departure_date_time"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        departureDatetime = try container.decode(String.self, forKey: .departureDatetime)
+        baseDepartureDatetime = try container.decodeIfPresent(String.self, forKey: .baseDepartureDatetime)
+    }
 }
 
-private struct NavitiaLink: Decodable {
+private nonisolated struct NavitiaLink: Decodable {
     let id: String
     let type: String
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        type = try container.decode(String.self, forKey: .type)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, type
+    }
 }
 
 // MARK: - Modèles Codable Vehicle Journey (privés)
 
-private struct NavitiaVehicleJourneyResponse: Decodable {
+private nonisolated struct NavitiaVehicleJourneyResponse: Decodable {
     let vehicleJourneys: [NavitiaVehicleJourney]
 
     enum CodingKeys: String, CodingKey {
         case vehicleJourneys = "vehicle_journeys"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        vehicleJourneys = try container.decode([NavitiaVehicleJourney].self, forKey: .vehicleJourneys)
+    }
 }
 
-private struct NavitiaVehicleJourney: Decodable {
+private nonisolated struct NavitiaVehicleJourney: Decodable {
     let id: String
     let stopTimes: [NavitiaVehicleStopTime]
 
@@ -403,9 +570,15 @@ private struct NavitiaVehicleJourney: Decodable {
         case id
         case stopTimes = "stop_times"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        stopTimes = try container.decode([NavitiaVehicleStopTime].self, forKey: .stopTimes)
+    }
 }
 
-private struct NavitiaVehicleStopTime: Decodable {
+private nonisolated struct NavitiaVehicleStopTime: Decodable {
     let stopPoint: NavitiaVehicleStopPoint
     let arrivalTime: String?
     let departureTime: String
@@ -417,9 +590,27 @@ private struct NavitiaVehicleStopTime: Decodable {
         case departureTime = "departure_time"
         case stopSequence = "stop_sequence"
     }
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        stopPoint = try container.decode(NavitiaVehicleStopPoint.self, forKey: .stopPoint)
+        arrivalTime = try container.decodeIfPresent(String.self, forKey: .arrivalTime)
+        departureTime = try container.decode(String.self, forKey: .departureTime)
+        stopSequence = try container.decodeIfPresent(Int.self, forKey: .stopSequence)
+    }
 }
 
-private struct NavitiaVehicleStopPoint: Decodable {
+private nonisolated struct NavitiaVehicleStopPoint: Decodable {
     let id: String
     let name: String
+
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+    }
 }

@@ -25,8 +25,8 @@ final class HomeViewModel {
     ) async {
         var result: [UUID: (String, String)] = [:]
 
-        // Récupérer la clé API une fois pour tous les abonnements
-        let apiKey = await KeychainService.shared.getPRIMApiKey() ?? ""
+        // Récupérer la clé API depuis Secrets (baked-in à la compilation)
+        let apiKey = Secrets.primAPIKey
 
         await withTaskGroup(of: (UUID, String, String)?.self) { group in
             for subscription in subscriptions {
@@ -83,8 +83,32 @@ final class HomeViewModel {
                 count: 50
             )
             let navLineId = NavitiaService.shared.navitiaLineId(from: subscription.lineId)
-            let filtered = departures
-                .filter { $0.lineId == navLineId }
+            var byLine = departures.filter { $0.lineId == navLineId }
+
+            // Résolution lazy du sens : si preferredRouteId est nil mais qu'on a une destination
+            var effectiveRouteId = subscription.preferredRouteId
+            if effectiveRouteId == nil, let toStopId = subscription.toStopId, !toStopId.isEmpty {
+                let resolved = await NavitiaService.shared.resolvePreferredRoute(
+                    lineId: subscription.lineId,
+                    fromStopId: fromStopId,
+                    toStopId: toStopId,
+                    apiKey: apiKey
+                )
+                if let r = resolved {
+                    effectiveRouteId = r
+                    subscription.preferredRouteId = r
+                    // Pas de modelContext ici — la sauvegarde sera faite par LineDetailViewModel
+                }
+            }
+
+            // Filtrer par sens
+            if let routeIds = effectiveRouteId, !routeIds.isEmpty {
+                let validIds = Set(routeIds.split(separator: ",").map(String.init))
+                let byRoute = byLine.filter { dep in dep.routeId.map { validIds.contains($0) } ?? false }
+                if !byRoute.isEmpty { byLine = byRoute }
+            }
+
+            let filtered = byLine
                 .filter { $0.departureDate >= Date() }
                 .prefix(2)
 

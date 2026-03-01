@@ -10,6 +10,17 @@ struct HomeView: View {
     @State private var selectedSubscriptionForDisruptions: Subscription?
     @State private var homeViewModel = HomeViewModel()
 
+    /// Abonnements groupés par gare de départ, sections triées alphabétiquement.
+    /// Au sein de chaque gare, les abonnements sont triés par nom de ligne.
+    private var groupedSubscriptions: [(station: String, items: [Subscription])] {
+        let grouped = Dictionary(grouping: subscriptions) { $0.fromStopName ?? "Gare inconnue" }
+        return grouped
+            .sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
+            .map { (station: $0.key, items: $0.value.sorted {
+                ($0.line?.name ?? "").localizedCaseInsensitiveCompare($1.line?.name ?? "") == .orderedAscending
+            }) }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -47,7 +58,8 @@ struct HomeView: View {
             }
             .task {
                 // Import catalogue Navitia au lancement si nécessaire
-                if let apiKey = await KeychainService.shared.getPRIMApiKey() {
+                let apiKey = Secrets.primAPIKey
+                if !apiKey.isEmpty {
                     await NavitiaCatalogService.shared.importCatalogIfNeeded(apiKey: apiKey)
                 }
                 await homeViewModel.loadNextDepartures(for: subscriptions, modelContext: modelContext)
@@ -77,26 +89,32 @@ struct HomeView: View {
 
     private var subscriptionListView: some View {
         List {
-            ForEach(subscriptions) { subscription in
-                HStack(alignment: .center, spacing: 12) {
-                    // Badge tappable → DisruptionsView
-                    Button {
-                        selectedSubscriptionForDisruptions = subscription
-                    } label: {
-                        badgeView(for: subscription)
-                    }
-                    .buttonStyle(.plain)
+            ForEach(groupedSubscriptions, id: \.station) { group in
+                Section(group.station) {
+                    ForEach(group.items) { subscription in
+                        HStack(alignment: .center, spacing: 12) {
+                            // Badge tappable → DisruptionsView
+                            Button {
+                                selectedSubscriptionForDisruptions = subscription
+                            } label: {
+                                badgeView(for: subscription)
+                            }
+                            .buttonStyle(.plain)
 
-                    // Reste de la row → LineDetailView
-                    NavigationLink {
-                        LineDetailView(subscription: subscription)
-                    } label: {
-                        rowInfoView(for: subscription)
+                            // Reste de la row → LineDetailView
+                            NavigationLink {
+                                LineDetailView(subscription: subscription)
+                            } label: {
+                                rowInfoView(for: subscription)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .onDelete { offsets in
+                        deleteGroupedSubscriptions(from: group.items, at: offsets)
                     }
                 }
-                .padding(.vertical, 4)
             }
-            .onDelete(perform: deleteSubscriptions)
         }
     }
 
@@ -138,10 +156,6 @@ struct HomeView: View {
                     Text("\(from) → \(to)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else {
-                    Text("Toute la ligne")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -161,9 +175,9 @@ struct HomeView: View {
         }
     }
 
-    private func deleteSubscriptions(at offsets: IndexSet) {
+    private func deleteGroupedSubscriptions(from items: [Subscription], at offsets: IndexSet) {
         for index in offsets {
-            modelContext.delete(subscriptions[index])
+            modelContext.delete(items[index])
         }
     }
 }

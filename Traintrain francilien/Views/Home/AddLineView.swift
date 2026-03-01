@@ -64,8 +64,8 @@ struct AddLineView: View {
                         Section(section.mode.displayName) {
                             ForEach(section.lines) { line in
                                 NavigationLink {
-                                    SelectSegmentView(line: line, onSubscribe: { from, to in
-                                        subscribe(to: line, from: from, to: to)
+                                    SelectSegmentView(line: line, onSubscribe: { from, to, routeId in
+                                        subscribe(to: line, from: from, to: to, routeId: routeId)
                                         dismiss()
                                     })
                                 } label: {
@@ -77,8 +77,8 @@ struct AddLineView: View {
                 } else {
                     ForEach(filteredLines) { line in
                         NavigationLink {
-                            SelectSegmentView(line: line, onSubscribe: { from, to in
-                                subscribe(to: line, from: from, to: to)
+                            SelectSegmentView(line: line, onSubscribe: { from, to, routeId in
+                                subscribe(to: line, from: from, to: to, routeId: routeId)
                                 dismiss()
                             })
                         } label: {
@@ -98,17 +98,18 @@ struct AddLineView: View {
         }
     }
 
-    private func subscribe(to line: Line, from: Stop?, to: Stop?) {
+    private func subscribe(to line: Line, from: Stop, to: Stop, routeId: String?) {
         let descriptor = FetchDescriptor<Subscription>()
         let count = (try? modelContext.fetchCount(descriptor)) ?? 0
 
         let subscription = Subscription(
             id: UUID(),
             lineId: line.id,
-            fromStopId: from?.stopId,
-            toStopId: to?.stopId,
-            fromStopName: from?.name,
-            toStopName: to?.name,
+            fromStopId: from.stopId,
+            toStopId: to.stopId,
+            fromStopName: from.name,
+            toStopName: to.name,
+            preferredRouteId: routeId,
             createdAt: Date(),
             displayOrder: count,
             line: line

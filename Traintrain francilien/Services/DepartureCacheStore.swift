@@ -36,7 +36,7 @@ actor DepartureCacheStore {
         let dateKey = parts.count > 1 ? String(parts[1]) : ""
 
         // Supprimer le cache existant s'il y a
-        var fetchDescriptor = FetchDescriptor<DepartureCache>(
+        let fetchDescriptor = FetchDescriptor<DepartureCache>(
             predicate: #Predicate { $0.cacheKey == key }
         )
         if let existing = try modelContext.fetch(fetchDescriptor).first {
@@ -66,7 +66,7 @@ actor DepartureCacheStore {
 
     /// Supprime tous les caches expirés.
     func deleteExpired() throws {
-        var fetchDescriptor = FetchDescriptor<DepartureCache>(
+        let fetchDescriptor = FetchDescriptor<DepartureCache>(
             predicate: #Predicate { $0.isExpired }
         )
         let expired = try modelContext.fetch(fetchDescriptor)

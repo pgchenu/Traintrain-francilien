@@ -99,8 +99,9 @@ final class TrainTrackingViewModel {
         isLoading = true
         errorMessage = nil
 
-        guard let apiKey = await KeychainService.shared.getPRIMApiKey(), !apiKey.isEmpty else {
-            errorMessage = "Cle API manquante. Configure-la dans Parametres."
+        let apiKey = Secrets.primAPIKey
+        guard !apiKey.isEmpty else {
+            errorMessage = "Cle API manquante. Relancer scripts/generate_secrets.py."
             isLoading = false
             return
         }

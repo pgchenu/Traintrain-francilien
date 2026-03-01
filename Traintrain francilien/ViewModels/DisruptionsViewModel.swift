@@ -90,9 +90,9 @@ final class DisruptionsViewModel {
         errorMessage = nil
         defer { isLoading = false }
 
-        let apiKey = await KeychainService.shared.getPRIMApiKey() ?? ""
+        let apiKey = Secrets.primAPIKey
         guard !apiKey.isEmpty else {
-            errorMessage = "Cle API PRIM non configuree. Rendez-vous dans Reglages."
+            errorMessage = "Cle API PRIM non configuree. Relancer scripts/generate_secrets.py."
             return
         }
 

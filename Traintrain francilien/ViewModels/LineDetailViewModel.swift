@@ -12,9 +12,21 @@ final class LineDetailViewModel {
         let id: String          // tripId, unique par trip
         let tripId: String
         let headsign: String
+        let missionCode: String?    // code mission Transilien 4 lettres (ex: "SOPA")
         let departureTime: String   // HH:MM:SS au format GTFS
         let arrivalTime: String?    // à la gare d'arrivée si segment défini (TODO Phase 2)
         var realTimeInfo: RealTimeInfo? = nil
+
+        init(id: String, tripId: String, headsign: String, missionCode: String? = nil,
+             departureTime: String, arrivalTime: String?, realTimeInfo: RealTimeInfo? = nil) {
+            self.id = id
+            self.tripId = tripId
+            self.headsign = headsign
+            self.missionCode = missionCode
+            self.departureTime = departureTime
+            self.arrivalTime = arrivalTime
+            self.realTimeInfo = realTimeInfo
+        }
 
         /// Heure de départ en minutes depuis minuit — utilisé pour le tri et le filtrage.
         /// Les heures GTFS peuvent dépasser 23:59 (ex: "25:30:00" pour un train de nuit)
@@ -90,12 +102,7 @@ final class LineDetailViewModel {
         errorMessage = nil
 
         do {
-            let results = try await fetchDepartures(
-                lineId: subscription.lineId,
-                fromStopId: subscription.fromStopId,
-                toStopId: subscription.toStopId,
-                modelContext: modelContext
-            )
+            let results = try await fetchDepartures(for: subscription, modelContext: modelContext)
             departures = results
         } catch {
             errorMessage = "Impossible de charger les horaires : \(error.localizedDescription)"
@@ -162,9 +169,9 @@ final class LineDetailViewModel {
 
     @MainActor
     private func refreshRealTime(for subscription: Subscription) async {
-        // Récupérer la clé API depuis le Keychain
-        guard let apiKey = await KeychainService.shared.getPRIMApiKey() else {
-            realTimeError = "Clé API manquante. Configure-la dans Paramètres."
+        let apiKey = Secrets.primAPIKey
+        guard !apiKey.isEmpty else {
+            realTimeError = "Clé API manquante. Relancer scripts/generate_secrets.py."
             return
         }
 
@@ -228,21 +235,17 @@ final class LineDetailViewModel {
 
     // MARK: - Logique de fetch (privée)
 
-    /// Récupère les départs depuis l'API Navitia pour un arrêt et une ligne donnés.
-    /// Les horaires théoriques sont mis en cache de façon persistante.
-    /// Si la clé API n'est pas disponible ou Navitia échoue, lève une erreur explicite.
-    private func fetchDepartures(
-        lineId: String,
-        fromStopId: String?,
-        toStopId: String?,
-        modelContext: ModelContext
-    ) async throws -> [Departure] {
-        guard let fromStopId = fromStopId else {
+    /// Récupère les départs depuis l'API Navitia pour un abonnement donné.
+    /// Si `preferredRouteId` est nil et qu'un arrêt de destination existe, le résout
+    /// automatiquement et le sauvegarde dans l'abonnement pour les prochains appels.
+    private func fetchDepartures(for subscription: Subscription, modelContext: ModelContext) async throws -> [Departure] {
+        guard let fromStopId = subscription.fromStopId else {
             throw NSError(domain: "LineDetailViewModel", code: -1, userInfo: [NSLocalizedDescriptionKey: "Arrêt de départ requis"])
         }
 
-        guard let apiKey = await KeychainService.shared.getPRIMApiKey(), !apiKey.isEmpty else {
-            throw NSError(domain: "LineDetailViewModel", code: -1, userInfo: [NSLocalizedDescriptionKey: "Clé API PRIM manquante. Configure-la dans Paramètres."])
+        let apiKey = Secrets.primAPIKey
+        guard !apiKey.isEmpty else {
+            throw NSError(domain: "LineDetailViewModel", code: -1, userInfo: [NSLocalizedDescriptionKey: "Clé API PRIM manquante. Relancer scripts/generate_secrets.py."])
         }
 
         let navDepartures = try await NavitiaService.shared.fetchDepartures(
@@ -251,14 +254,39 @@ final class LineDetailViewModel {
             count: 200
         )
 
-        let navLineId = NavitiaService.shared.navitiaLineId(from: lineId)
-        let lineFiltered = navDepartures.filter { $0.lineId == navLineId }
+        let navLineId = NavitiaService.shared.navitiaLineId(from: subscription.lineId)
+        var filtered = navDepartures.filter { $0.lineId == navLineId }
 
-        return lineFiltered.map { dep in
+        // Résolution lazy du sens : si preferredRouteId est nil mais qu'on a une destination,
+        // on tente de résoudre et on sauvegarde pour ne plus le refaire.
+        var effectiveRouteId = subscription.preferredRouteId
+        if effectiveRouteId == nil, let toStopId = subscription.toStopId, !toStopId.isEmpty {
+            let resolved = await NavitiaService.shared.resolvePreferredRoute(
+                lineId: subscription.lineId,
+                fromStopId: fromStopId,
+                toStopId: toStopId,
+                apiKey: apiKey
+            )
+            if let r = resolved {
+                effectiveRouteId = r
+                subscription.preferredRouteId = r
+                try? modelContext.save()
+            }
+        }
+
+        // Filtrer par sens
+        if let routeIds = effectiveRouteId, !routeIds.isEmpty {
+            let validIds = Set(routeIds.split(separator: ",").map(String.init))
+            let byRoute = filtered.filter { dep in dep.routeId.map { validIds.contains($0) } ?? false }
+            if !byRoute.isEmpty { filtered = byRoute }
+        }
+
+        return filtered.map { dep in
             Departure(
                 id: dep.tripId ?? "\(Int(dep.departureDate.timeIntervalSince1970))",
                 tripId: dep.tripId ?? "",
                 headsign: dep.direction,
+                missionCode: dep.missionCode,
                 departureTime: gtfsTimeString(from: dep.departureDate),
                 arrivalTime: nil
             )
