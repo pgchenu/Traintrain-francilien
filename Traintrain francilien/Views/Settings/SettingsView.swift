@@ -30,13 +30,7 @@ struct SettingsView: View {
                     } else {
                         Button("Forcer la mise à jour") {
                             Task {
-                                let apiKey = Secrets.primAPIKey
-                                if apiKey.isEmpty {
-                                    alertMessage = "Clé API PRIM non configurée. Relancer generate_secrets.py."
-                                    showAlert = true
-                                } else {
-                                    await catalog.importCatalog(apiKey: apiKey)
-                                }
+                                await catalog.importCatalog()
                             }
                         }
                     }
@@ -69,6 +63,8 @@ struct SettingsView: View {
                                     in: 2...15,
                                     step: 1
                                 )
+                                .accessibilityValue("\(delayThreshold) minutes")
+                                .accessibilityLabel("Seuil de retard")
                                 Text("Une notification est envoyée quand le prochain train a au moins \(delayThreshold) min de retard.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -100,6 +96,9 @@ struct SettingsView: View {
                 Section("À propos") {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
                     Link("Portail PRIM", destination: URL(string: "https://prim.iledefrance-mobilites.fr")!)
+                    Button("Revoir l'accueil") {
+                        UserDefaults.standard.set(false, forKey: "hasCompletedOnboarding")
+                    }
                 }
             }
             .navigationTitle("Paramètres")

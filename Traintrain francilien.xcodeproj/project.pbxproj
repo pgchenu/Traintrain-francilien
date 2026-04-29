@@ -10,7 +10,18 @@
 		0440E8762F519DDA00DE46E8 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 0440E8752F519DDA00DE46E8 /* ZIPFoundation */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		04588E492F5B9399003094A1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 04EC21AF2F50933D009C6774 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 04EC21B62F50933D009C6774;
+			remoteInfo = "Traintrain francilien";
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		04588E452F5B9399003094A1 /* Traintrain francilienTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Traintrain francilienTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		04EC21B72F50933D009C6774 /* Traintrain francilien.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Traintrain francilien.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -18,10 +29,12 @@
 		04FEF71F2F53AB82006E8FCB /* Exceptions for "Traintrain francilien" folder in "Traintrain francilien" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				".claude/agent-memory/api-web-researcher/MEMORY.md",
 				".claude/agent-memory/arch-debug-ux-expert/architecture.md",
 				".claude/agent-memory/arch-debug-ux-expert/MEMORY.md",
 				".claude/agent-memory/business-logic-api/MEMORY.md",
 				".claude/agent-memory/junior-dev/MEMORY.md",
+				".claude/agents/api-web-researcher.md",
 				".claude/agents/arch-debug-ux-expert.md",
 				".claude/agents/business-logic-api.md",
 				".claude/agents/junior-dev.md",
@@ -38,6 +51,16 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		04588E2B2F5B9030003094A1 /* Traintrain francilienTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Traintrain francilienTests";
+			sourceTree = "<group>";
+		};
+		04588E462F5B9399003094A1 /* Traintrain francilienTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Traintrain francilienTests";
+			sourceTree = "<group>";
+		};
 		04EC21B92F50933D009C6774 /* Traintrain francilien */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -49,6 +72,13 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		04588E422F5B9399003094A1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		04EC21B42F50933D009C6774 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -64,6 +94,8 @@
 			isa = PBXGroup;
 			children = (
 				04EC21B92F50933D009C6774 /* Traintrain francilien */,
+				04588E2B2F5B9030003094A1 /* Traintrain francilienTests */,
+				04588E462F5B9399003094A1 /* Traintrain francilienTests */,
 				04EC21B82F50933D009C6774 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -72,6 +104,7 @@
 			isa = PBXGroup;
 			children = (
 				04EC21B72F50933D009C6774 /* Traintrain francilien.app */,
+				04588E452F5B9399003094A1 /* Traintrain francilienTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -79,6 +112,29 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		04588E442F5B9399003094A1 /* Traintrain francilienTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 04588E4B2F5B9399003094A1 /* Build configuration list for PBXNativeTarget "Traintrain francilienTests" */;
+			buildPhases = (
+				04588E412F5B9399003094A1 /* Sources */,
+				04588E422F5B9399003094A1 /* Frameworks */,
+				04588E432F5B9399003094A1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				04588E4A2F5B9399003094A1 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				04588E462F5B9399003094A1 /* Traintrain francilienTests */,
+			);
+			name = "Traintrain francilienTests";
+			packageProductDependencies = (
+			);
+			productName = "Traintrain francilienTests";
+			productReference = 04588E452F5B9399003094A1 /* Traintrain francilienTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		04EC21B62F50933D009C6774 /* Traintrain francilien */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 04EC21C42F50933E009C6774 /* Build configuration list for PBXNativeTarget "Traintrain francilien" */;
@@ -109,9 +165,13 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 2620;
+				LastSwiftUpdateCheck = 2630;
 				LastUpgradeCheck = 2630;
 				TargetAttributes = {
+					04588E442F5B9399003094A1 = {
+						CreatedOnToolsVersion = 26.3;
+						TestTargetID = 04EC21B62F50933D009C6774;
+					};
 					04EC21B62F50933D009C6774 = {
 						CreatedOnToolsVersion = 26.2;
 					};
@@ -135,11 +195,19 @@
 			projectRoot = "";
 			targets = (
 				04EC21B62F50933D009C6774 /* Traintrain francilien */,
+				04588E442F5B9399003094A1 /* Traintrain francilienTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		04588E432F5B9399003094A1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		04EC21B52F50933D009C6774 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -150,6 +218,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		04588E412F5B9399003094A1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		04EC21B32F50933D009C6774 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -159,7 +234,57 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		04588E4A2F5B9399003094A1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 04EC21B62F50933D009C6774 /* Traintrain francilien */;
+			targetProxy = 04588E492F5B9399003094A1 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		04588E4C2F5B9399003094A1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 422WGF6942;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "fr.chenu.Traintrain-francilienTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Traintrain francilien.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Traintrain francilien";
+			};
+			name = Debug;
+		};
+		04588E4D2F5B9399003094A1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 422WGF6942;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "fr.chenu.Traintrain-francilienTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Traintrain francilien.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Traintrain francilien";
+			};
+			name = Release;
+		};
 		04EC21C22F50933E009C6774 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -354,6 +479,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		04588E4B2F5B9399003094A1 /* Build configuration list for PBXNativeTarget "Traintrain francilienTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				04588E4C2F5B9399003094A1 /* Debug */,
+				04588E4D2F5B9399003094A1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		04EC21B22F50933D009C6774 /* Build configuration list for PBXProject "Traintrain francilien" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

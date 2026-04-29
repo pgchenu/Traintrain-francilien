@@ -82,8 +82,7 @@ final class DisruptionsViewModel {
     /// Rafraîchit les perturbations depuis PRIM et déclenche les notifications si nécessaire.
     ///
     /// Flow :
-    ///   1. Lire la clé API depuis Secrets
-    ///   2. Appeler DisruptionService.refresh (fetch PRIM + persistance SwiftData)
+    ///   1. Appeler DisruptionService.refresh (fetch via backend proxy + persistance SwiftData)
     ///   3. Lire les perturbations fraîches depuis SwiftData
     ///   4. Appeler NotificationService.checkAndNotify pour les nouvelles perturbations
     func refresh(modelContext: ModelContext) async {
@@ -91,15 +90,8 @@ final class DisruptionsViewModel {
         errorMessage = nil
         defer { isLoading = false }
 
-        let apiKey = Secrets.primAPIKey
-        guard !apiKey.isEmpty else {
-            errorMessage = "Cle API PRIM non configuree. Relancer scripts/generate_secrets.py."
-            return
-        }
-
         await DisruptionService.shared.refresh(
             lineId: subscription.lineId,
-            apiKey: apiKey,
             modelContext: modelContext
         )
 

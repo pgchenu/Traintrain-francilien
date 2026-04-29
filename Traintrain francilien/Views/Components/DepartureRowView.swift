@@ -42,6 +42,31 @@ struct DepartureRowView: View {
             statusBadge
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(departureAccessibilityLabel)
+    }
+
+    private var departureAccessibilityLabel: String {
+        var parts: [String] = []
+        parts.append("Départ \(departure.displayDepartureTime)")
+        parts.append("vers \(departure.headsign)")
+        if let mission = departure.missionCode {
+            parts.append("mission \(mission)")
+        }
+        if let rt = departure.realTimeInfo {
+            switch rt.status {
+            case .cancelled: parts.append("Supprimé")
+            case .delayed:
+                if let d = rt.delayMinutes { parts.append("Retard de \(d) minutes") }
+                else { parts.append("En retard") }
+            case .onTime: parts.append("À l'heure")
+            case .early: parts.append("En avance")
+            case .unknown: break
+            }
+        } else {
+            parts.append("Horaire théorique")
+        }
+        return parts.joined(separator: ", ")
     }
 
     // MARK: - Colonne heure
@@ -141,6 +166,7 @@ struct StatusBadge: View {
             .padding(.vertical, 3)
             .background(color.opacity(0.15))
             .clipShape(Capsule())
+            .accessibilityLabel(text)
     }
 }
 

@@ -19,8 +19,8 @@ struct LinePictoView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(height: size)
+                .accessibilityLabel("Ligne \(line.shortName)")
         } else {
-            // Fallback badge colore pour bus et lignes sans picto
             Text(line.shortName)
                 .font(.headline)
                 .fontWeight(.bold)
@@ -28,6 +28,7 @@ struct LinePictoView: View {
                 .frame(width: size, height: size)
                 .background(Color(hex: line.colorHex))
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.23))
+                .accessibilityLabel("Ligne \(line.shortName)")
         }
     }
 }

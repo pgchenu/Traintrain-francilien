@@ -18,7 +18,7 @@ public enum DisruptionSeverity: String, Codable, Sendable {
 /// Perturbation persistée localement pour le mode offline.
 ///
 /// Lifecycle du cache :
-///   - Insertée par `DisruptionService.refresh(lineId:apiKey:modelContext:)`
+///   - Insertée par `DisruptionService.refresh(lineId:modelContext:)`
 ///   - Supprimée et réinsérée à chaque refresh (pas de merge par ID)
 ///   - TTL géré par `CacheManager` via la clé "disruptions-{lineId}"
 ///   - `cachedAt` conservé pour debug et audit ; ne pilote pas l'invalidation

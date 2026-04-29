@@ -25,16 +25,12 @@ final class HomeViewModel {
     ) async {
         var result: [UUID: (String, String)] = [:]
 
-        // Récupérer la clé API depuis Secrets (baked-in à la compilation)
-        let apiKey = Secrets.primAPIKey
-
         await withTaskGroup(of: (UUID, String, String)?.self) { group in
             for subscription in subscriptions {
                 group.addTask { [weak self] in
                     guard let self else { return nil }
                     return await self.departurePair(
-                        for: subscription,
-                        apiKey: apiKey
+                        for: subscription
                     )
                 }
             }
@@ -52,18 +48,13 @@ final class HomeViewModel {
     // MARK: - Fetch par abonnement (privé)
 
     private func departurePair(
-        for subscription: Subscription,
-        apiKey: String
+        for subscription: Subscription
     ) async -> (UUID, String, String)? {
         guard let fromStopId = subscription.fromStopId else { return nil }
 
-        // Navitia v2 (cache-first, offline-capable)
-        guard !apiKey.isEmpty else { return nil }
-
         if let pair = await fetchFromNavitia(
             subscription: subscription,
-            fromStopId: fromStopId,
-            apiKey: apiKey
+            fromStopId: fromStopId
         ) {
             return (subscription.id, pair.0, pair.1)
         }
@@ -73,13 +64,11 @@ final class HomeViewModel {
 
     private func fetchFromNavitia(
         subscription: Subscription,
-        fromStopId: String,
-        apiKey: String
+        fromStopId: String
     ) async -> (String, String)? {
         do {
             let departures = try await NavitiaService.shared.fetchDepartures(
                 gtfsStopId: fromStopId,
-                apiKey: apiKey,
                 count: 50
             )
             let navLineId = NavitiaService.shared.navitiaLineId(from: subscription.lineId)
@@ -91,8 +80,7 @@ final class HomeViewModel {
                 let resolved = await NavitiaService.shared.resolvePreferredRoute(
                     lineId: subscription.lineId,
                     fromStopId: fromStopId,
-                    toStopId: toStopId,
-                    apiKey: apiKey
+                    toStopId: toStopId
                 )
                 if let r = resolved {
                     effectiveRouteId = r

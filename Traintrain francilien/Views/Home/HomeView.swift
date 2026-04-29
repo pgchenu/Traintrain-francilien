@@ -59,10 +59,7 @@ struct HomeView: View {
             }
             .task {
                 // Import catalogue Navitia au lancement si nécessaire
-                let apiKey = Secrets.primAPIKey
-                if !apiKey.isEmpty {
-                    await NavitiaCatalogService.shared.importCatalogIfNeeded(apiKey: apiKey)
-                }
+                await NavitiaCatalogService.shared.importCatalogIfNeeded()
                 await homeViewModel.loadNextDepartures(for: subscriptions, modelContext: modelContext)
             }
             .onChange(of: subscriptions.count) {
@@ -150,11 +147,23 @@ struct HomeView: View {
                     .offset(x: 3, y: -3)
             }
         }
+        .accessibilityLabel(badgeAccessibilityLabel(for: subscription, status: lineStatus))
+        .accessibilityHint("Afficher les perturbations de cette ligne")
+    }
+
+    private func badgeAccessibilityLabel(for subscription: Subscription, status: DisruptionSeverity) -> String {
+        let lineName = subscription.line?.shortName ?? "inconnue"
+        switch status {
+        case .normal: return "Ligne \(lineName), service normal"
+        case .disrupted: return "Ligne \(lineName), service perturbé"
+        case .interrupted: return "Ligne \(lineName), service interrompu"
+        }
     }
 
     /// Informations de la row (nom, segment, horaires) — sans le badge
     private func rowInfoView(for subscription: Subscription) -> some View {
-        HStack(alignment: .center, spacing: 0) {
+        let departures = homeViewModel.nextDepartures[subscription.id]
+        return HStack(alignment: .center, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(subscription.line?.name ?? "Ligne inconnue")
                     .font(.headline)
@@ -168,7 +177,6 @@ struct HomeView: View {
 
             Spacer()
 
-            let departures = homeViewModel.nextDepartures[subscription.id]
             VStack(alignment: .trailing, spacing: 2) {
                 Text(departures?.0 ?? "--:--")
                     .font(.headline)
@@ -180,6 +188,22 @@ struct HomeView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(rowAccessibilityLabel(for: subscription, departures: departures))
+        .accessibilityHint("Voir les horaires de cette ligne")
+    }
+
+    private func rowAccessibilityLabel(for subscription: Subscription, departures: (String, String)?) -> String {
+        let lineName = subscription.line?.name ?? "Ligne inconnue"
+        var label = lineName
+        if let from = subscription.fromStopName, let to = subscription.toStopName {
+            label += ", \(from) vers \(to)"
+        }
+        if let dep = departures {
+            label += ", prochain depart \(dep.0)"
+            if dep.1 != "--:--" { label += " puis \(dep.1)" }
+        }
+        return label
     }
 
     private func deleteGroupedSubscriptions(from items: [Subscription], at offsets: IndexSet) {

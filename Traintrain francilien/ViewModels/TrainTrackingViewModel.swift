@@ -57,7 +57,6 @@ final class TrainTrackingViewModel {
     /// Indique si un rafraichissement est en cours
     private(set) var isRefreshing = false
 
-    private var storedApiKey: String? = nil
     private var trackingTask: Task<Void, Never>? = nil
 
     // MARK: - Computed
@@ -99,15 +98,6 @@ final class TrainTrackingViewModel {
         isLoading = true
         errorMessage = nil
 
-        let apiKey = Secrets.primAPIKey
-        guard !apiKey.isEmpty else {
-            errorMessage = "Cle API manquante. Relancer scripts/generate_secrets.py."
-            isLoading = false
-            return
-        }
-
-        storedApiKey = apiKey
-
         guard !tripId.isEmpty else {
             errorMessage = "Identifiant du train non disponible pour ce depart."
             isLoading = false
@@ -116,8 +106,7 @@ final class TrainTrackingViewModel {
 
         do {
             let navStops = try await NavitiaService.shared.fetchVehicleJourneyStops(
-                vehicleJourneyId: tripId,
-                apiKey: apiKey
+                vehicleJourneyId: tripId
             )
 
             guard !navStops.isEmpty else {
@@ -184,7 +173,7 @@ final class TrainTrackingViewModel {
     /// Rafraichissement periodique interne.
     @MainActor
     private func doRefresh() async {
-        guard let apiKey = storedApiKey, !stops.isEmpty else {
+        guard !stops.isEmpty else {
             computePosition()
             lastRefreshedAt = Date()
             return
@@ -195,8 +184,7 @@ final class TrainTrackingViewModel {
 
         do {
             let navStops = try await NavitiaService.shared.fetchVehicleJourneyStops(
-                vehicleJourneyId: tripId,
-                apiKey: apiKey
+                vehicleJourneyId: tripId
             )
             if !navStops.isEmpty {
                 stops = navStops.map { st in

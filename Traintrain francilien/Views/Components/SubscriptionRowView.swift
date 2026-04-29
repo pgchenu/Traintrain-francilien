@@ -56,5 +56,24 @@ struct SubscriptionRowView: View {
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(subscriptionAccessibilityLabel)
+    }
+
+    private var subscriptionAccessibilityLabel: String {
+        let lineName = subscription.line?.name ?? "Ligne inconnue"
+        let segment: String
+        if let from = subscription.fromStopName, let to = subscription.toStopName {
+            segment = "de \(from) vers \(to)"
+        } else {
+            segment = "toute la ligne"
+        }
+        let status: String
+        switch lineStatus {
+        case .normal: status = ""
+        case .disrupted: status = ", service perturbé"
+        case .interrupted: status = ", service interrompu"
+        }
+        return "\(lineName), \(segment)\(status)"
     }
 }

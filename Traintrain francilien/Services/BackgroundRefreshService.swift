@@ -71,12 +71,6 @@ final class BackgroundRefreshService {
             return
         }
 
-        let apiKey = Secrets.primAPIKey
-        guard !apiKey.isEmpty else {
-            task.setTaskCompleted(success: false)
-            return
-        }
-
         // Tout le travail se fait sur le MainActor (SwiftData + services @MainActor)
         let refreshTask = Task { @MainActor in
             let context = modelContainer.mainContext
@@ -86,10 +80,9 @@ final class BackgroundRefreshService {
             await NotificationService.shared.refreshAuthorizationStatus()
 
             for subscription in subscriptions {
-                // 1. Refresh perturbations depuis PRIM
+                // 1. Refresh perturbations via backend proxy
                 await DisruptionService.shared.refresh(
                     lineId: subscription.lineId,
-                    apiKey: apiKey,
                     modelContext: context
                 )
 

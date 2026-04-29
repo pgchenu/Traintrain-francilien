@@ -41,17 +41,16 @@ final class DisruptionService {
     ///
     /// - Parameters:
     ///   - lineId:       Identifiant de la ligne (ex: "IDFM:C01742")
-    ///   - apiKey:       Clé API PRIM (doit être lue depuis Keychain)
     ///   - modelContext: Contexte SwiftData du thread principal
-    func refresh(lineId: String, apiKey: String, modelContext: ModelContext) async {
+    func refresh(lineId: String, modelContext: ModelContext) async {
         guard !isFetching else { return }
         isFetching = true
         lastError = nil
         defer { isFetching = false }
 
         do {
-            // Fetch PRIM (actor isolé → appel cross-actor)
-            let dtos = try await PRIMService.shared.fetchDisruptions(lineId: lineId, apiKey: apiKey)
+            // Fetch PRIM via backend proxy (actor isolé → appel cross-actor)
+            let dtos = try await PRIMService.shared.fetchDisruptions(lineId: lineId)
 
             // Supprimer toutes les perturbations existantes pour cette ligne
             // avant réinsertion (stratégie replace-all).

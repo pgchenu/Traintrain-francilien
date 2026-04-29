@@ -15,6 +15,8 @@ struct LineRowView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(line.name), \(line.mode.displayName)")
     }
 }
 

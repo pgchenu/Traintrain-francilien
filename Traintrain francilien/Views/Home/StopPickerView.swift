@@ -69,6 +69,9 @@ struct StopPickerView: View {
                             }
                         }
                     }
+                    .accessibilityLabel(stop.name)
+                    .accessibilityAddTraits(selectedStop?.stopId == stop.stopId ? .isSelected : [])
+                    .accessibilityHint("Sélectionner cette gare")
                 }
             }
         }

@@ -41,6 +41,8 @@ struct SelectSegmentView: View {
                     Text(fromStop?.name ?? "Choisir une gare")
                         .foregroundStyle(fromStop == nil ? .secondary : .primary)
                 }
+                .accessibilityLabel("Gare de départ : \(fromStop?.name ?? "non sélectionnée")")
+                .accessibilityHint("Choisir la gare de départ")
             }
 
             Section("Gare d'arrivée") {
@@ -50,6 +52,8 @@ struct SelectSegmentView: View {
                     Text(toStop?.name ?? "Choisir une gare")
                         .foregroundStyle(toStop == nil ? .secondary : .primary)
                 }
+                .accessibilityLabel("Gare d'arrivée : \(toStop?.name ?? "non sélectionnée")")
+                .accessibilityHint("Choisir la gare d'arrivée")
             }
 
             Section {
@@ -60,8 +64,7 @@ struct SelectSegmentView: View {
                         let routeId = await NavitiaService.shared.resolvePreferredRoute(
                             lineId: line.id,
                             fromStopId: from.stopId,
-                            toStopId: to.stopId,
-                            apiKey: Secrets.primAPIKey
+                            toStopId: to.stopId
                         )
                         isResolvingRoute = false
                         onSubscribe(from, to, routeId)

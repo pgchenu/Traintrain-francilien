@@ -75,6 +75,21 @@ final class LineDetailViewModel {
     private(set) var isLoading = false
     private(set) var errorMessage: String? = nil
 
+    // MARK: - État pagination (Prochains)
+
+    private(set) var isLoadingMore = false
+    private var lastFetchedDatetime: Date? = nil
+    private var hasMoreDepartures = true
+    private var currentSubscription: Subscription?
+    private var currentModelContext: ModelContext?
+
+    // MARK: - État grille horaire (GTFS)
+
+    private(set) var scheduleDepartures: [Departure] = []
+    private(set) var isLoadingSchedule = false
+    private(set) var scheduleError: String? = nil
+    private var scheduleLoaded = false
+
     // MARK: - État temps réel
 
     private(set) var lastRealTimeFetch: Date? = nil
@@ -95,20 +110,121 @@ final class LineDetailViewModel {
 
     // MARK: - API publique
 
-    /// Charge les départs depuis SwiftData pour un abonnement donné.
+    /// Charge les départs depuis l'API Navitia pour un abonnement donné.
     /// Met à jour `departures`, `isLoading` et `errorMessage` de façon réactive.
     func loadDepartures(for subscription: Subscription, modelContext: ModelContext) async {
         isLoading = true
         errorMessage = nil
+        currentSubscription = subscription
+        currentModelContext = modelContext
+        hasMoreDepartures = true
 
         do {
             let results = try await fetchDepartures(for: subscription, modelContext: modelContext)
             departures = results
+            lastFetchedDatetime = results.last.map { departure in
+                let parts = departure.departureTime.split(separator: ":").map { Int($0) ?? 0 }
+                guard parts.count >= 2 else { return Date() }
+                let cal = Calendar.current
+                var comps = cal.dateComponents([.year, .month, .day], from: Date())
+                comps.hour = parts[0]
+                comps.minute = parts[1]
+                comps.second = parts.count > 2 ? parts[2] : 0
+                return cal.date(from: comps) ?? Date()
+            }
         } catch {
             errorMessage = "Impossible de charger les horaires : \(error.localizedDescription)"
         }
 
         isLoading = false
+    }
+
+    /// Charge la page suivante de départs (pagination infinie).
+    func loadMoreDepartures() async {
+        guard !isLoadingMore, hasMoreDepartures,
+              let subscription = currentSubscription,
+              let modelContext = currentModelContext,
+              let lastDatetime = lastFetchedDatetime else { return }
+
+        isLoadingMore = true
+
+        do {
+            let more = try await fetchDepartures(
+                for: subscription,
+                modelContext: modelContext,
+                fromDatetime: lastDatetime
+            )
+            if more.isEmpty {
+                hasMoreDepartures = false
+            } else {
+                let existingIds = Set(departures.map(\.id))
+                let newDeps = more.filter { !existingIds.contains($0.id) }
+                departures.append(contentsOf: newDeps)
+                lastFetchedDatetime = more.last.map { departure in
+                    let parts = departure.departureTime.split(separator: ":").map { Int($0) ?? 0 }
+                    guard parts.count >= 2 else { return Date() }
+                    let cal = Calendar.current
+                    var comps = cal.dateComponents([.year, .month, .day], from: Date())
+                    comps.hour = parts[0]
+                    comps.minute = parts[1]
+                    comps.second = parts.count > 2 ? parts[2] : 0
+                    return cal.date(from: comps) ?? Date()
+                }
+            }
+        } catch {
+            // Pagination silencieuse en cas d'erreur
+            hasMoreDepartures = false
+        }
+
+        isLoadingMore = false
+    }
+
+    /// Charge la grille horaire GTFS complete de la journée.
+    func loadSchedule(for subscription: Subscription) async {
+        guard !scheduleLoaded else { return }
+
+        isLoadingSchedule = true
+        scheduleError = nil
+
+        do {
+            guard let fromStopId = subscription.fromStopId else {
+                scheduleError = "Arrêt de départ requis pour la grille horaire."
+                isLoadingSchedule = false
+                return
+            }
+
+            // Convertir le stop ID au format attendu par le backend GTFS
+            let stopAreaId = NavitiaService.shared.navitiaStopAreaId(from: fromStopId)
+
+            let gtfsDepartures = try await GTFSService.shared.fetchSchedule(
+                stopId: stopAreaId,
+                lineId: subscription.lineId
+            )
+
+            // Filtrer par direction si un routeId préféré existe
+            var filtered = gtfsDepartures
+            if let routeIds = subscription.preferredRouteId, !routeIds.isEmpty {
+                let validIds = Set(routeIds.split(separator: ",").map(String.init))
+                let byRoute = filtered.filter { validIds.contains($0.routeId) }
+                if !byRoute.isEmpty { filtered = byRoute }
+            }
+
+            scheduleDepartures = filtered.map { dep in
+                Departure(
+                    id: dep.tripId,
+                    tripId: dep.tripId,
+                    headsign: dep.headsign,
+                    missionCode: nil,
+                    departureTime: dep.departureTime,
+                    arrivalTime: nil
+                )
+            }
+            scheduleLoaded = true
+        } catch {
+            scheduleError = "Grille horaire indisponible : \(error.localizedDescription)"
+        }
+
+        isLoadingSchedule = false
     }
 
     /// Prochains départs filtrés à partir de l'heure actuelle.
@@ -169,12 +285,6 @@ final class LineDetailViewModel {
 
     @MainActor
     private func refreshRealTime(for subscription: Subscription) async {
-        let apiKey = Secrets.primAPIKey
-        guard !apiKey.isEmpty else {
-            realTimeError = "Clé API manquante. Relancer scripts/generate_secrets.py."
-            return
-        }
-
         // Mode "ligne complète" sans arrêt de départ : pas de fetch temps réel possible
         guard let fromStopId = subscription.fromStopId else {
             return
@@ -185,8 +295,7 @@ final class LineDetailViewModel {
 
         do {
             let rtDepartures = try await PRIMService.shared.fetchNextDepartures(
-                stopId: fromStopId,
-                apiKey: apiKey
+                stopId: fromStopId
             )
             mergeRealTime(rtDepartures)
             lastRealTimeFetch = Date()
@@ -238,20 +347,16 @@ final class LineDetailViewModel {
     /// Récupère les départs depuis l'API Navitia pour un abonnement donné.
     /// Si `preferredRouteId` est nil et qu'un arrêt de destination existe, le résout
     /// automatiquement et le sauvegarde dans l'abonnement pour les prochains appels.
-    private func fetchDepartures(for subscription: Subscription, modelContext: ModelContext) async throws -> [Departure] {
+    /// - Parameter fromDatetime: Date de début pour la pagination (nil = maintenant).
+    private func fetchDepartures(for subscription: Subscription, modelContext: ModelContext, fromDatetime: Date? = nil) async throws -> [Departure] {
         guard let fromStopId = subscription.fromStopId else {
             throw NSError(domain: "LineDetailViewModel", code: -1, userInfo: [NSLocalizedDescriptionKey: "Arrêt de départ requis"])
         }
 
-        let apiKey = Secrets.primAPIKey
-        guard !apiKey.isEmpty else {
-            throw NSError(domain: "LineDetailViewModel", code: -1, userInfo: [NSLocalizedDescriptionKey: "Clé API PRIM manquante. Relancer scripts/generate_secrets.py."])
-        }
-
         let navDepartures = try await NavitiaService.shared.fetchDepartures(
             gtfsStopId: fromStopId,
-            apiKey: apiKey,
-            count: 200
+            count: 200,
+            fromDatetime: fromDatetime
         )
 
         let navLineId = NavitiaService.shared.navitiaLineId(from: subscription.lineId)
@@ -264,8 +369,7 @@ final class LineDetailViewModel {
             let resolved = await NavitiaService.shared.resolvePreferredRoute(
                 lineId: subscription.lineId,
                 fromStopId: fromStopId,
-                toStopId: toStopId,
-                apiKey: apiKey
+                toStopId: toStopId
             )
             if let r = resolved {
                 effectiveRouteId = r
@@ -281,13 +385,20 @@ final class LineDetailViewModel {
             if !byRoute.isEmpty { filtered = byRoute }
         }
 
-        return filtered.map { dep in
-            Departure(
+        // Dédupliquer par (missionCode ?? headsign) + heure exacte :
+        // Navitia retourne un départ par stop_point (quai) pour le même train.
+        // On garde le premier représentant de chaque train unique.
+        var seen = Set<String>()
+        return filtered.compactMap { dep in
+            let timeKey = gtfsTimeString(from: dep.departureDate)
+            let dedupeKey = (dep.missionCode ?? dep.direction) + "|" + timeKey
+            guard seen.insert(dedupeKey).inserted else { return nil }
+            return Departure(
                 id: dep.tripId ?? "\(Int(dep.departureDate.timeIntervalSince1970))",
                 tripId: dep.tripId ?? "",
                 headsign: dep.direction,
                 missionCode: dep.missionCode,
-                departureTime: gtfsTimeString(from: dep.departureDate),
+                departureTime: timeKey,
                 arrivalTime: nil
             )
         }

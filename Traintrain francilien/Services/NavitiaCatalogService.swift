@@ -25,7 +25,7 @@ final class NavitiaCatalogService {
         return URLSession(configuration: cfg)
     }()
 
-    nonisolated private let navitiaBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace/v2/navitia"
+    nonisolated private let navitiaBaseURL = Constants.Backend.baseURL + Constants.Backend.navitiaPath
 
     /// Configure le service avec un ModelContainer pour accéder à SwiftData.
     func configure(with container: ModelContainer) {
@@ -34,17 +34,17 @@ final class NavitiaCatalogService {
     }
 
     /// Importe le catalogue s'il n'a pas été importé depuis 7 jours.
-    func importCatalogIfNeeded(apiKey: String) async {
+    func importCatalogIfNeeded() async {
         let lastImport = UserDefaults.standard.object(forKey: "navitia_catalog_imported_at") as? Date
         let shouldImport = lastImport == nil || Date().timeIntervalSince(lastImport!) > 7 * 86_400
 
         if shouldImport {
-            await importCatalog(apiKey: apiKey)
+            await importCatalog()
         }
     }
 
     /// Importe ou met à jour le catalogue complet.
-    func importCatalog(apiKey: String) async {
+    func importCatalog() async {
         isImporting = true
         importError = nil
 
@@ -54,11 +54,11 @@ final class NavitiaCatalogService {
             }
 
             // Récupérer les lignes
-            let lines = try await fetchLines(apiKey: apiKey)
+            let lines = try await fetchLines()
 
             // Importer les lignes et leurs arrêts
             for line in lines {
-                try await importLineWithStops(line: line, apiKey: apiKey, context: context)
+                try await importLineWithStops(line: line, context: context)
             }
 
             // Marquer l'importation comme réussie
@@ -74,7 +74,7 @@ final class NavitiaCatalogService {
 
     // MARK: - Requêtes API
 
-    private func fetchLines(apiKey: String) async throws -> [[String: Any]] {
+    private func fetchLines() async throws -> [[String: Any]] {
         var allLines: [[String: Any]] = []
         var start = 0
         let pageSize = 100
@@ -90,7 +90,7 @@ final class NavitiaCatalogService {
             )
 
             var request = URLRequest(url: url)
-            request.setValue(apiKey, forHTTPHeaderField: "apikey")
+            try await applyAuth(&request)
 
             let data = try await performRequest(request)
             let response = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -107,7 +107,7 @@ final class NavitiaCatalogService {
         return allLines
     }
 
-    private func fetchStopsForLine(lineId: String, apiKey: String) async throws -> [[String: Any]] {
+    private func fetchStopsForLine(lineId: String) async throws -> [[String: Any]] {
         var allStops: [[String: Any]] = []
         var start = 0
         let pageSize = 100
@@ -123,7 +123,7 @@ final class NavitiaCatalogService {
             )
 
             var request = URLRequest(url: url)
-            request.setValue(apiKey, forHTTPHeaderField: "apikey")
+            try await applyAuth(&request)
 
             let data = try await performRequest(request)
             let response = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -142,7 +142,7 @@ final class NavitiaCatalogService {
 
     // MARK: - Import SwiftData
 
-    private func importLineWithStops(line: [String: Any], apiKey: String, context: ModelContext) async throws {
+    private func importLineWithStops(line: [String: Any], context: ModelContext) async throws {
         guard let lineId = line["id"] as? String else { return }
         guard let lineName = line["name"] as? String else { return }
         let shortName = (line["code"] as? String) ?? ""
@@ -177,7 +177,7 @@ final class NavitiaCatalogService {
         }
 
         // Récupérer et importer les arrêts
-        let stops = try await fetchStopsForLine(lineId: lineId, apiKey: apiKey)
+        let stops = try await fetchStopsForLine(lineId: lineId)
         for stop in stops {
             try importStop(stop: stop, lineId: lineId, context: context)
         }
@@ -219,6 +219,13 @@ final class NavitiaCatalogService {
             )
             context.insert(routeStop)
         }
+    }
+
+    // MARK: - Auth
+
+    private func applyAuth(_ request: inout URLRequest) async throws {
+        let token = try await AppAttestService.shared.validToken()
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     }
 
     // MARK: - Helpers

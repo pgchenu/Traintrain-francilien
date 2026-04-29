@@ -1,4 +1,16 @@
 # Secrets locaux — ne jamais committer
 .env
-scripts/__pycache__/
+
+# Python
+__pycache__/
 *.pyc
+
+# Backend
+backend/.env
+backend/pgdata/
+
+# Claude
+
+backend.md
+claude.md
+.claude/

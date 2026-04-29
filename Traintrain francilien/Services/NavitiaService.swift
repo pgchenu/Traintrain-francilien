@@ -26,7 +26,7 @@ public struct NavitiaStopTime: Sendable {
 // MARK: - Erreurs
 
 public enum NavitiaError: LocalizedError {
-    case apiKeyMissing
+    case authenticationFailed
     case vehicleJourneyIdMissing
     case networkError(Error)
     case httpError(Int)
@@ -36,8 +36,8 @@ public enum NavitiaError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .apiKeyMissing:
-            return "Clé API PRIM manquante."
+        case .authenticationFailed:
+            return "Authentification backend échouée."
         case .vehicleJourneyIdMissing:
             return "Identifiant du train non disponible pour ce départ."
         case .networkError(let e):
@@ -54,10 +54,6 @@ public enum NavitiaError: LocalizedError {
     }
 }
 
-// URL de base Navitia v2 PRIM — définie au niveau fichier pour éviter les problèmes
-// d'isolation d'acteur avec les propriétés statiques en Swift 6.
-private let navitiaBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace/v2/navitia"
-
 // MARK: - NavitiaService
 
 /// Client Navitia v2 pour l'API PRIM d'IDF Mobilités.
@@ -71,6 +67,8 @@ private let navitiaBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace/
 public actor NavitiaService {
 
     public static let shared = NavitiaService()
+
+    private nonisolated let navitiaBaseURL = Constants.Backend.baseURL + Constants.Backend.navitiaPath
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -95,45 +93,52 @@ public actor NavitiaService {
     ///
     /// - Parameters:
     ///   - gtfsStopId: stop_id GTFS IDFM (ex: "monomodalStopPlace:43047")
-    ///   - apiKey: Clé API PRIM depuis le Keychain
-    ///   - count: Nombre maximum de départs (défaut 50, max 1000)
+    ///   Auth via AppAttestService (token Bearer automatique).
+    ///   - count: Nombre maximum de départs (défaut 200, max 1000)
+    ///   - fromDatetime: Date de début pour pagination (nil = maintenant).
+    ///     Quand non-nil, le cache est ignoré (requête réseau directe).
     /// - Returns: Départs triés par heure croissante.
     /// - Throws: `NavitiaError`
     public func fetchDepartures(
         gtfsStopId: String,
-        apiKey: String,
-        count: Int = 50
+        count: Int = 200,
+        fromDatetime: Date? = nil
     ) async throws -> [NavitiaDeparture] {
-        guard !apiKey.isEmpty else { throw NavitiaError.apiKeyMissing }
-
         let stopAreaId = navitiaStopAreaId(from: gtfsStopId)
+        let requestDatetime = fromDatetime ?? Date()
         let now = Date()
-        let cacheKey = "\(stopAreaId)_\(calendarDay(from: now))"
 
-        // Cache mémoire hit
-        if let cached = memoryCache[cacheKey],
-           now.timeIntervalSince(cached.fetchedAt) < cacheTTL {
-            return cached.departures
-        }
+        // Pagination : pas de cache, requête directe
+        let isPagination = fromDatetime != nil
 
-        // Cache persistant hit (non-expiré)
-        if let persistentCache,
-           let cached = try await persistentCache.fetch(key: cacheKey) {
-            memoryCache[cacheKey] = (cached, now)
-            return cached
+        if !isPagination {
+            let cacheKey = "\(stopAreaId)_\(calendarDay(from: now))"
+
+            // Cache mémoire hit
+            if let cached = memoryCache[cacheKey],
+               now.timeIntervalSince(cached.fetchedAt) < cacheTTL {
+                return cached.departures
+            }
+
+            // Cache persistant hit (non-expiré)
+            if let persistentCache,
+               let cached = try await persistentCache.fetch(key: cacheKey) {
+                memoryCache[cacheKey] = (cached, now)
+                return cached
+            }
         }
 
         // Réseau : fetch + store
         let encodedId = stopAreaId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? stopAreaId
         let path = "/stop_areas/\(encodedId)/departures"
         let url = try buildURL(path: path, queryItems: [
-            URLQueryItem(name: "datetime", value: navitiaDatetime(from: now)),
+            URLQueryItem(name: "datetime", value: navitiaDatetime(from: requestDatetime)),
             URLQueryItem(name: "count",    value: "\(count)"),
-            URLQueryItem(name: "duration", value: "86400"),
+            URLQueryItem(name: "duration", value: "43200"),
         ])
 
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+        try await applyAuth(&request)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let data = try await performRequest(request)
@@ -157,10 +162,13 @@ public actor NavitiaService {
             )
         }
 
-        // Stocker dans les deux caches
-        memoryCache[cacheKey] = (departures, now)
-        if let persistentCache {
-            try await persistentCache.store(key: cacheKey, departures: departures, date: now)
+        // Stocker dans les deux caches (seulement pour la requête initiale)
+        if !isPagination {
+            let cacheKey = "\(stopAreaId)_\(calendarDay(from: now))"
+            memoryCache[cacheKey] = (departures, now)
+            if let persistentCache {
+                try await persistentCache.store(key: cacheKey, departures: departures, date: now)
+            }
         }
 
         return departures
@@ -169,13 +177,15 @@ public actor NavitiaService {
     /// Récupère la liste des arrêts d'un vehicle_journey Navitia.
     /// Utilisé par TrainTrackingView pour afficher le parcours complet d'un train.
     public func fetchVehicleJourneyStops(
-        vehicleJourneyId: String,
-        apiKey: String
+        vehicleJourneyId: String
     ) async throws -> [NavitiaStopTime] {
-        guard !apiKey.isEmpty else { throw NavitiaError.apiKeyMissing }
         guard !vehicleJourneyId.isEmpty else { throw NavitiaError.vehicleJourneyIdMissing }
 
-        let encodedId = vehicleJourneyId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? vehicleJourneyId
+        // Les IDs SNCF/Transilien retournés par /departures en temps réel contiennent
+        // un suffixe ":RealTime:<uuid>" (ou ":Adapted:<uuid>") qui n'est pas requêtable
+        // via /vehicle_journeys/. On le retire pour obtenir l'ID de base stable.
+        let cleanedId = stripRealtimeSuffix(vehicleJourneyId)
+        let encodedId = cleanedId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cleanedId
         let path = "/vehicle_journeys/\(encodedId)"
         let url = try buildURL(path: path, queryItems: [])
         #if DEBUG
@@ -183,7 +193,7 @@ public actor NavitiaService {
         #endif
 
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+        try await applyAuth(&request)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let data = try await performRequest(request)
@@ -216,9 +226,7 @@ public actor NavitiaService {
     ///
     /// Les stop_areas Navitia sont en ordre alphabétique (pas route) — d'où l'utilisation
     /// des coordonnées géographiques.
-    public func resolvePreferredRoute(lineId: String, fromStopId: String, toStopId: String, apiKey: String) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
-
+    public func resolvePreferredRoute(lineId: String, fromStopId: String, toStopId: String) async -> String? {
         let navLineId  = navitiaLineId(from: lineId)
         let fromAreaId = navitiaStopAreaId(from: fromStopId)
         let toAreaId   = navitiaStopAreaId(from: toStopId)
@@ -226,9 +234,9 @@ public actor NavitiaService {
         var matching: [String] = []
 
         do {
-            let routes = try await fetchRoutesWithTerminus(lineId: navLineId, apiKey: apiKey)
+            let routes = try await fetchRoutesWithTerminus(lineId: navLineId)
             for route in routes {
-                let stops = try await fetchStopAreaCoords(forRoute: route.id, apiKey: apiKey)
+                let stops = try await fetchStopAreaCoords(forRoute: route.id)
 
                 guard let fromCoord = stops[fromAreaId],
                       let toCoord   = stops[toAreaId] else { continue }
@@ -265,13 +273,13 @@ public actor NavitiaService {
     }
 
     /// Retourne les routes d'une ligne avec les coordonnées de leur terminus.
-    private func fetchRoutesWithTerminus(lineId: String, apiKey: String) async throws -> [RouteInfo] {
+    private func fetchRoutesWithTerminus(lineId: String) async throws -> [RouteInfo] {
         let encodedId = lineId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? lineId
         let url = try buildURL(path: "/lines/\(encodedId)/routes", queryItems: [
             URLQueryItem(name: "count", value: "30"),
         ])
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+        try await applyAuth(&request)
 
         let data = try await performRequest(request)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -288,13 +296,13 @@ public actor NavitiaService {
     }
 
     /// Retourne les stop_areas d'une route avec leurs coordonnées géographiques.
-    private func fetchStopAreaCoords(forRoute routeId: String, apiKey: String) async throws -> [String: (lat: Double, lon: Double)] {
+    private func fetchStopAreaCoords(forRoute routeId: String) async throws -> [String: (lat: Double, lon: Double)] {
         let encodedId = routeId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? routeId
         let url = try buildURL(path: "/routes/\(encodedId)/stop_areas", queryItems: [
             URLQueryItem(name: "count", value: "200"),
         ])
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+        try await applyAuth(&request)
 
         let data = try await performRequest(request)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -374,7 +382,23 @@ public actor NavitiaService {
 
     // MARK: - Helpers privés
 
-    private func buildURL(path: String, queryItems: [URLQueryItem]) throws -> URL {
+    /// Retire les suffixes ":RealTime:<uuid>" ou ":Adapted:<uuid>" des vehicle_journey IDs
+    /// SNCF/Transilien pour obtenir un ID stable requêtable via /vehicle_journeys/.
+    nonisolated private func stripRealtimeSuffix(_ vjId: String) -> String {
+        for marker in [":RealTime:", ":Adapted:"] {
+            if let range = vjId.range(of: marker) {
+                return String(vjId[..<range.lowerBound])
+            }
+        }
+        return vjId
+    }
+
+    private func applyAuth(_ request: inout URLRequest) async throws {
+        let token = try await AppAttestService.shared.validToken()
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+
+    nonisolated private func buildURL(path: String, queryItems: [URLQueryItem]) throws -> URL {
         // URLComponents encode les ':' en '%3A' quand on passe le path dans le string complet.
         // Navitia exige des ':' littéraux dans le path (ex: stop_area:IDFM:72881).
         // On passe par percentEncodedPath pour éviter ce ré-encodage.

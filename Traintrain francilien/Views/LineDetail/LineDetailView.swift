@@ -41,6 +41,8 @@ struct LineDetailView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 4)
                 .background(.bar)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Temps réel : \(freshness)")
             }
 
             // Avertissement clé API manquante (discret, non bloquant)
@@ -141,7 +143,18 @@ struct LineDetailView: View {
             Spacer()
         }
         .padding()
-        .background(.bar)
+        .glassEffect(.regular)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(headerAccessibilityLabel)
+    }
+
+    private var headerAccessibilityLabel: String {
+        guard let line = line else { return "Ligne inconnue" }
+        var label = "\(line.name), \(line.operatorName)"
+        if let from = subscription.fromStopName, let to = subscription.toStopName {
+            label += ", de \(from) vers \(to)"
+        }
+        return label
     }
 
     // MARK: - Titre de la barre de navigation
@@ -179,25 +192,46 @@ struct LineDetailView: View {
                     description: Text("Aucun départ prévu dans les prochaines heures.")
                 )
             } else {
-                List(upcoming.prefix(20)) { departure in
-                    if departure.tripId.isEmpty {
-                        DepartureRowView(departure: departure)
-                    } else {
-                        NavigationLink {
-                            TrainTrackingView(
-                                subscription: subscription,
-                                tripId: departure.tripId,
-                                headsign: departure.headsign,
-                                initialRealTimeInfo: departure.realTimeInfo.map {
-                                    TrainTrackingViewModel.RealTimeInfoSnapshot(
-                                        delayMinutes: $0.delayMinutes,
-                                        status: $0.status.rawValue
-                                    )
-                                }
-                            )
-                        } label: {
+                List {
+                    ForEach(upcoming) { departure in
+                        if departure.tripId.isEmpty {
                             DepartureRowView(departure: departure)
+                        } else {
+                            NavigationLink {
+                                TrainTrackingView(
+                                    subscription: subscription,
+                                    tripId: departure.tripId,
+                                    headsign: departure.headsign,
+                                    initialRealTimeInfo: departure.realTimeInfo.map {
+                                        TrainTrackingViewModel.RealTimeInfoSnapshot(
+                                            delayMinutes: $0.delayMinutes,
+                                            status: $0.status.rawValue
+                                        )
+                                    }
+                                )
+                            } label: {
+                                DepartureRowView(departure: departure)
+                            }
                         }
+                    }
+
+                    // Infinite scroll trigger
+                    if viewModel.isLoadingMore {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .listRowSeparator(.hidden)
+                    } else {
+                        Color.clear
+                            .frame(height: 1)
+                            .listRowSeparator(.hidden)
+                            .onAppear {
+                                Task {
+                                    await viewModel.loadMoreDepartures()
+                                }
+                            }
                     }
                 }
                 .listStyle(.plain)
@@ -208,20 +242,34 @@ struct LineDetailView: View {
     // MARK: - Onglet "Grille horaire complète"
 
     private var fullScheduleView: some View {
-        let all = viewModel.departures
-        return Group {
-            if all.isEmpty {
+        Group {
+            if viewModel.isLoadingSchedule {
+                VStack {
+                    Spacer()
+                    ProgressView("Chargement de la grille horaire…")
+                    Spacer()
+                }
+            } else if let error = viewModel.scheduleError {
                 ContentUnavailableView(
-                    "Horaires théoriques non chargés",
+                    "Grille horaire indisponible",
+                    systemImage: "calendar.badge.exclamationmark",
+                    description: Text(error)
+                )
+            } else if viewModel.scheduleDepartures.isEmpty {
+                ContentUnavailableView(
+                    "Aucun train prévu",
                     systemImage: "tram.fill",
-                    description: Text("Les horaires complets seront disponibles ligne par ligne dans une prochaine version.")
+                    description: Text("Aucun départ théorique trouvé pour cette ligne aujourd'hui.")
                 )
             } else {
-                List(all) { departure in
+                List(viewModel.scheduleDepartures) { departure in
                     DepartureRowView(departure: departure)
                 }
                 .listStyle(.plain)
             }
+        }
+        .task {
+            await viewModel.loadSchedule(for: subscription)
         }
     }
 }

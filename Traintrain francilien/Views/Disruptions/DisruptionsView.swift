@@ -56,6 +56,8 @@ struct DisruptionsView: View {
                             .foregroundStyle(lineNotificationsEnabled ? Color.accentColor : .secondary)
                     }
                     .help(lineNotificationsEnabled ? "Désactiver les notifications pour cette ligne" : "Activer les notifications pour cette ligne")
+                    .accessibilityLabel(lineNotificationsEnabled ? "Notifications activées" : "Notifications désactivées")
+                    .accessibilityHint("Activer ou désactiver les notifications pour cette ligne")
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -139,7 +141,9 @@ struct DisruptionsView: View {
         .foregroundStyle(statusForeground)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
-        .background(statusBackground, in: Capsule())
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("État de la ligne : \(statusLabel)")
     }
 
     private var statusIcon: String {
@@ -163,14 +167,6 @@ struct DisruptionsView: View {
         case .normal:      return .green
         case .disrupted:   return .orange
         case .interrupted: return .red
-        }
-    }
-
-    private var statusBackground: some ShapeStyle {
-        switch viewModel.lineStatus {
-        case .normal:      return AnyShapeStyle(Color.green.opacity(0.12))
-        case .disrupted:   return AnyShapeStyle(Color.orange.opacity(0.12))
-        case .interrupted: return AnyShapeStyle(Color.red.opacity(0.12))
         }
     }
 
@@ -310,7 +306,24 @@ private struct DisruptionCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(cardAccessibilityLabel)
+    }
+
+    private var cardAccessibilityLabel: String {
+        var parts: [String] = []
+        if let cause = disruption.cause, !cause.isEmpty { parts.append(cause) }
+        parts.append(disruption.title)
+        if !disruption.summary.isEmpty { parts.append(disruption.summary) }
+        if disruption.isUpcoming {
+            parts.append("A partir du \(formatDate(disruption.startDate))")
+        } else if let endDate = disruption.endDate {
+            parts.append("Jusqu'au \(formatDate(endDate))")
+        } else {
+            parts.append("Durée indéterminée")
+        }
+        return parts.joined(separator: ". ")
     }
 
     // MARK: - Chips

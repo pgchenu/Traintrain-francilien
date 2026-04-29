@@ -1,12 +1,23 @@
 import Foundation
 
 enum Constants {
+    enum Backend {
+        #if DEBUG
+        nonisolated static let baseURL = "http://localhost:8000"
+        nonisolated static let useAppAttest = false
+        #else
+        nonisolated static let baseURL = "https://traintrain.chenu.ch"
+        nonisolated static let useAppAttest = true
+        #endif
+
+        nonisolated static let navitiaPath = "/api/v1/navitia"
+        nonisolated static let primPath = "/api/v1/prim"
+        nonisolated static let attestPath = "/api/v1/attest"
+        nonisolated static let gtfsPath = "/api/v1/gtfs"
+    }
+
     enum API {
-        nonisolated static let primBaseURL = "https://api-iv.iledefrance-mobilites.fr"
-        nonisolated static let navitiaBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace/v2/navitia"
         nonisolated static let refreshInterval: TimeInterval = 60 // secondes
-        /// Quota Navitia API : 90 000 appels/mois
-        nonisolated static let navitiaMonthlyQuota = 90_000
     }
 
     enum Cache {

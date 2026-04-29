@@ -127,7 +127,21 @@ struct TrainTrackingView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .glassEffect(.regular)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(headerAccessibilityLabel)
+    }
+
+    private var headerAccessibilityLabel: String {
+        let lineName = subscription.line?.shortName ?? "?"
+        var label = "Ligne \(lineName), \(headsign)"
+        switch viewModel.globalStatus {
+        case .onTime: label += ", à l'heure"
+        case .delayed(let m): label += ", retard de \(m) minutes"
+        case .cancelled: label += ", supprimé"
+        case .unknown: break
+        }
+        return label
     }
 
     private var statusBadge: some View {
@@ -140,6 +154,7 @@ struct TrainTrackingView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.green, in: Capsule())
+                    .accessibilityLabel("À l'heure")
             )
         case .delayed(let minutes):
             return AnyView(
@@ -149,6 +164,7 @@ struct TrainTrackingView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.orange, in: Capsule())
+                    .accessibilityLabel("Retard de \(minutes) minutes")
             )
         case .cancelled:
             return AnyView(
@@ -158,6 +174,7 @@ struct TrainTrackingView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.red, in: Capsule())
+                    .accessibilityLabel("Train supprimé")
             )
         case .unknown:
             return AnyView(EmptyView())
@@ -210,6 +227,7 @@ struct TrainTrackingView: View {
         .padding(.vertical, 12)
         .background(.green.opacity(0.12))
         .overlay(Rectangle().frame(height: 1).foregroundStyle(.green.opacity(0.3)), alignment: .top)
+        .accessibilityLabel("Train arrivé à destination")
     }
 
     // MARK: - Etats vide / chargement / erreur

@@ -78,6 +78,7 @@ struct Traintrain_francilienApp: App {
 
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
 
     @State private var notificationState = NotificationNavigationState()
     @State private var notificationDelegate: AppNotificationDelegate?
@@ -106,6 +107,12 @@ struct Traintrain_francilienApp: App {
         WindowGroup {
             ContentView()
                 .environment(notificationState)
+                .fullScreenCover(isPresented: Binding(
+                    get: { !hasCompletedOnboarding },
+                    set: { if !$0 { hasCompletedOnboarding = true } }
+                )) {
+                    OnboardingView()
+                }
                 .task {
                     // Configurer les services avec le ModelContainer
                     BackgroundRefreshService.shared.configure(with: sharedModelContainer)
@@ -123,10 +130,7 @@ struct Traintrain_francilienApp: App {
                     await NotificationService.shared.resetBadge()
 
                     // Import catalogue Navitia si nécessaire
-                    let apiKey = Secrets.primAPIKey
-                    if !apiKey.isEmpty {
-                        await NavitiaCatalogService.shared.importCatalogIfNeeded(apiKey: apiKey)
-                    }
+                    await NavitiaCatalogService.shared.importCatalogIfNeeded()
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {

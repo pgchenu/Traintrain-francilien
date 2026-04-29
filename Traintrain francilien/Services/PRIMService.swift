@@ -32,7 +32,7 @@ public struct RealTimeDeparture {
 // MARK: - Erreurs
 
 public enum PRIMError: LocalizedError {
-    case apiKeyMissing
+    case authenticationFailed
     case networkError(Error)
     case httpError(Int)
     case rateLimited          // 429
@@ -41,8 +41,8 @@ public enum PRIMError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .apiKeyMissing:
-            return "Clé API PRIM manquante."
+        case .authenticationFailed:
+            return "Authentification backend échouée."
         case .networkError(let underlying):
             return "Erreur réseau : \(underlying.localizedDescription)"
         case .httpError(let code):
@@ -57,12 +57,6 @@ public enum PRIMError: LocalizedError {
     }
 }
 
-// URLs de base PRIM — définies au niveau fichier (au-dessus de l'acteur)
-// pour éviter les problèmes d'isolation d'acteur avec Constants.API.primBaseURL en Swift 6.
-// - SIRI Lite (stop-monitoring, general-message) : prim.iledefrance-mobilites.fr/marketplace
-// - Temps réel ligne (line-reports) : api-iv.iledefrance-mobilites.fr/tr
-private let primSIRIBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace"
-
 // MARK: - Service principal
 
 /// Client SIRI Lite pour l'API PRIM d'IDF Mobilités.
@@ -74,6 +68,8 @@ private let primSIRIBaseURL = "https://prim.iledefrance-mobilites.fr/marketplace
 public actor PRIMService {
 
     public static let shared = PRIMService()
+
+    private nonisolated let primSIRIBaseURL = Constants.Backend.baseURL + Constants.Backend.primPath
 
     // URLSession dédiée : timeout court pour ne pas bloquer l'UI.
     private let session: URLSession = {
@@ -115,18 +111,16 @@ public actor PRIMService {
     ///
     /// - Parameters:
     ///   - stopId: Identifiant PRIM de l'arrêt (ex: "STIF:StopPoint:Q:15940:")
-    ///   - apiKey: Clé API PRIM (doit être stockée en Keychain, jamais en dur).
+    ///   Auth via AppAttestService (token Bearer automatique).
     /// - Returns: Liste triée par `aimedDeparture` croissant.
     /// - Throws: `PRIMError`
-    public func fetchNextDepartures(stopId: String, apiKey: String) async throws -> [RealTimeDeparture] {
-        guard !apiKey.isEmpty else { throw PRIMError.apiKeyMissing }
-
-        let url = try await buildURL(base: primSIRIBaseURL, path: "/stop-monitoring", queryItems: [
+    public func fetchNextDepartures(stopId: String) async throws -> [RealTimeDeparture] {
+        let url = try buildURL(base: primSIRIBaseURL, path: "/stop-monitoring", queryItems: [
             URLQueryItem(name: "MonitoringRef", value: siriMonitoringRef(from: stopId))
         ])
 
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+        try await applyAuth(&request)
 
         let data = try await performRequest(request)
         let envelope = try decode(SiriEnvelope.self, from: data)
@@ -163,7 +157,7 @@ public actor PRIMService {
     /// Récupère les perturbations actives pour une ligne via l'endpoint GeneralMessage PRIM.
     ///
     /// Endpoint : GET /marketplace/general-message?LineRef={lineId}
-    /// Header   : apikey: {apiKey}
+    /// Auth via backend proxy (token Bearer automatique)
     ///
     /// Deux formats de réponse sont tentés dans l'ordre :
     ///   1. `SituationExchangeDelivery` (format enrichi, si présent dans la réponse)
@@ -175,15 +169,13 @@ public actor PRIMService {
     /// - Throws: `PRIMError.unauthorized` (401), `.rateLimited` (429),
     ///           `.httpError(code)` pour les autres codes non-2xx,
     ///           `.networkError` en cas d'absence de connectivité.
-    public func fetchDisruptions(lineId: String, apiKey: String) async throws -> [DisruptionDTO] {
-        guard !apiKey.isEmpty else { throw PRIMError.apiKeyMissing }
-
-        let url = try await buildURL(base: primSIRIBaseURL, path: "/general-message", queryItems: [
+    public func fetchDisruptions(lineId: String) async throws -> [DisruptionDTO] {
+        let url = try buildURL(base: primSIRIBaseURL, path: "/general-message", queryItems: [
             URLQueryItem(name: "LineRef", value: siriLineRef(from: lineId))
         ])
 
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "apikey")
+        try await applyAuth(&request)
 
         let data = try await performRequest(request)
 
@@ -288,6 +280,11 @@ public actor PRIMService {
     }
 
     // MARK: - Helpers privés
+
+    private func applyAuth(_ request: inout URLRequest) async throws {
+        let token = try await AppAttestService.shared.validToken()
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
 
     private func buildURL(base: String, path: String, queryItems: [URLQueryItem]) throws -> URL {
         var components = URLComponents(string: base + path)

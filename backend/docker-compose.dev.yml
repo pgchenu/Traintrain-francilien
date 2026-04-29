@@ -1,0 +1,36 @@
+services:
+  api:
+    build:
+      context: .
+      target: dev
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      - ENVIRONMENT=development
+      - APP_ATTEST_BYPASS=true
+      - DATABASE_URL=postgresql+asyncpg://traintrain:devpassword@db:5432/traintrain
+    volumes:
+      - ./app:/code/app:ro
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: traintrain
+      POSTGRES_USER: traintrain
+      POSTGRES_PASSWORD: devpassword
+    volumes:
+      - pgdata_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U traintrain"]
+      interval: 5s
+      retries: 5
+
+volumes:
+  pgdata_dev:
